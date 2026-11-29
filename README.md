@@ -54,8 +54,8 @@ Other ways to run her: `python -m july cli` (text chat), `python -m july telegra
 Download the small offline speech model (~40 MB) once:
 ```powershell
 mkdir data\models
-curl -L -o data\modelsosk.zip https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
-tar -xf data\modelsosk.zip -C data\models
+curl -L -o data\models\vosk.zip https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
+tar -xf data\models\vosk.zip -C data\models
 ```
 `CLAP_TO_OPEN` (1 = one clap, 2 = double clap, 0 = off) and `VOICE_TO_OPEN` in `.env` control it.
 
