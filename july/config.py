@@ -48,6 +48,10 @@ class Config:
     CANVAS_TOKEN = _get("CANVAS_TOKEN")
     CANVAS_ICS_URL = _get("CANVAS_ICS_URL")
 
+    # Clap to open July's window when it's closed: 1 = single clap, 2 = double clap, 0 = off
+    CLAP_TO_OPEN = int(_get("CLAP_TO_OPEN", "1"))
+    VOICE_TO_OPEN = _get("VOICE_TO_OPEN", "1") == "1"   # say "July" to open her window (offline)
+
     # HUD web interface
     WEB_HOST = _get("WEB_HOST", "127.0.0.1")
     WEB_PORT = int(_get("WEB_PORT", "8765"))

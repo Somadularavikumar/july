@@ -118,6 +118,18 @@ def calendar_events(days=2):
              "location": e.get("location", "")} for e in ev]
 
 
+def latest_unread(n=3):
+    """Newest unread inbox emails for the HUD: [{id, from}] (sender name only)."""
+    g = svc("gmail", "v1")
+    ids = g.users().messages().list(userId="me", q="is:unread in:inbox", maxResults=n).execute().get("messages", [])
+    out = []
+    for m in ids:
+        msg = g.users().messages().get(userId="me", id=m["id"], format="metadata", metadataHeaders=["From"]).execute()
+        sender = _hdr(msg, "from").split("<")[0].strip().strip('"') or _hdr(msg, "from")
+        out.append({"id": m["id"], "from": sender[:40]})
+    return out
+
+
 def unread_count():
     r = svc("gmail", "v1").users().messages().list(userId="me", q="is:unread in:inbox", maxResults=100).execute()
     return r.get("resultSizeEstimate", len(r.get("messages", [])))

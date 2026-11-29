@@ -90,7 +90,7 @@ def _google():
     from ..tools import google_tools as g
     if not g.connected():
         return {"connected": False}
-    return {"connected": True, "events": g.calendar_events(2), "unread": g.unread_count()}
+    return {"connected": True, "events": g.calendar_events(2), "unread": g.unread_count(), "latest": g.latest_unread(3)}
 
 
 def _canvas():
@@ -200,8 +200,22 @@ def _open_browser(url):
     if not edge:
         return webbrowser.open(url)
     subprocess.Popen([edge, f"--app={url}", f"--user-data-dir={Config.DATA_DIR / 'edge-profile'}",
-                      "--autoplay-policy=no-user-gesture-required", "--start-maximized",
+                      "--autoplay-policy=no-user-gesture-required", "--start-fullscreen",
                       "--no-first-run", "--no-default-browser-check"])
+
+
+@app.post("/api/window")
+def window_action():
+    """Minimize / close July's window (her own buttons, since the title bar is gone)."""
+    import ctypes
+    from ..tools.pc_tools import _july_window
+    action = (request.get_json(force=True) or {}).get("action")
+    hwnd = _july_window()
+    if hwnd and action == "minimize":
+        ctypes.windll.user32.ShowWindow(hwnd, 6)
+    elif hwnd and action == "close":
+        ctypes.windll.user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE; July keeps running in the background
+    return jsonify({"ok": bool(hwnd)})
 
 
 def run():
@@ -217,6 +231,10 @@ def run():
     if Config.WEB_TOKEN:
         url += "?key=<WEB_TOKEN>"
     print(f"July HUD running at {url}  (Ctrl+C to stop)")
+    if not Config.WEB_TOKEN:
+        from .. import clap
+        clap.start(url)  # clap to open July even when her window is closed
+
     if Config.WEB_OPEN_BROWSER and not Config.WEB_TOKEN:
         threading.Timer(1.2, lambda: _open_browser(url)).start()
     app.run(host=Config.WEB_HOST, port=Config.WEB_PORT, threaded=True)

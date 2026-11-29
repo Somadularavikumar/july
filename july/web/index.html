@@ -155,10 +155,7 @@ body::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:50;
 /* ===== CRAZY MODE ===== */
 :root{--m:#ff2bd6;--m2:#b45cff}
 #bg{position:fixed;inset:0;width:100vw;height:100vh;z-index:0;pointer-events:none}
-body::before{z-index:0;background:
-   radial-gradient(ellipse at 50% 45%,rgba(0,140,200,.20),transparent 60%),
-   radial-gradient(ellipse at 15% 90%,rgba(255,43,214,.10),transparent 50%),
-   radial-gradient(ellipse at 90% 10%,rgba(180,92,255,.10),transparent 45%)}
+body::before{z-index:0;background:none}
 .app{transition:filter 1.2s,opacity 1.2s}
 /* glitchy logo */
 .logo{position:relative;background:linear-gradient(90deg,var(--c),var(--m2),var(--m),var(--c));background-size:300% 100%;
@@ -227,6 +224,11 @@ body.locked .app{filter:blur(22px) brightness(.35)}
   font-size:clamp(28px,5vw,60px);letter-spacing:.4em;color:var(--bad);text-shadow:0 0 30px var(--bad);background:rgba(10,0,6,.5)}
 .lockscreen small{display:block;font-size:12px;letter-spacing:.3em;color:var(--txt);margin-top:16px}
 body.locked .lockscreen{display:grid}
+.winbtns{display:flex;gap:6px;margin-left:14px;align-self:flex-start;margin-top:6px}
+.winbtns button{width:30px;height:24px;background:transparent;border:1px solid var(--line);color:var(--dim);font-size:13px;cursor:pointer;
+  clip-path:polygon(5px 0,100% 0,calc(100% - 5px) 100%,0 100%);transition:.2s;line-height:1}
+.winbtns button:hover{color:var(--c);border-color:var(--c);box-shadow:var(--glow)}
+.winbtns #winClose:hover{color:var(--bad);border-color:var(--bad)}
 .grid>*{min-width:0}
 @media (max-width:1100px){
   html,body{overflow-x:hidden;overflow-y:auto}.app{height:auto}
@@ -257,6 +259,7 @@ body.locked .lockscreen{display:grid}
       <div class="chip motion" id="motionChip">MOTION <b id="motionChipVal">OFF</b></div>
     </div>
     <div class="clock"><div class="t" id="clock">00:00:00</div><div class="d" id="dateline">—</div></div>
+    <div class="winbtns"><button type="button" id="winMin" title="Minimize July" aria-label="Minimize July">&#8211;</button><button type="button" id="winClose" title="Close the window (July keeps listening for her name)" aria-label="Close window">&#10005;</button></div>
   </header>
 
   <main class="grid">
@@ -415,185 +418,193 @@ function setState(s){
 orb.pulse = (n = 1) => { for (let i = 0; i < n; i++) orb.waves.push({r: 0.9 - i*0.25, a: 1}); };
 addEventListener("mousemove", e => { if (!motion.on){ orb.tgx = (e.clientX / innerWidth - 0.5) * 2; orb.tgy = (e.clientY / innerHeight - 0.5) * 2; } });
 
+/* ---------------- Neural Galaxy (Ravi's combo) ----------------
+   3D tilt · comet notifications · supernova on done · voice nebula · listening waves ·
+   thought dive · black hole core (workload) · wake-word shooting stars · time-of-day colours */
+const galaxy = { workload: .3, comets: [], novas: [], shooters: [], newStars: [], toasts: [] };
+galaxy.comet = from => galaxy.comets.push({x: -.08, y: .12 + Math.random() * .3, vx: .005 + Math.random() * .003, vy: .0015 + Math.random() * .002, from});
+galaxy.nova = label => galaxy.novas.push({k: 0, label, i: -1});
+galaxy.shoot = () => { for (let i = 0; i < 7; i++) galaxy.shooters.push({a: Math.random() * 6.283, d: 1.5, sp: .025 + Math.random() * .015}); orb.pulse(2); };
+galaxy.toast = (txt, col) => galaxy.toasts.push({txt, col, life: 1});
 (function(){
-  const cv = $("#orb"), ctx = cv.getContext("2d");
-  const N = 700, pts = [], links = [];
-  for (let i = 0; i < N; i++){            // fibonacci sphere
-    const y = 1 - (i / (N - 1)) * 2, r = Math.sqrt(1 - y*y), th = Math.PI * (3 - Math.sqrt(5)) * i;
-    pts.push({x: Math.cos(th)*r, y, z: Math.sin(th)*r, s: Math.random()*6.28});
-  }
-  for (let i = 0; i < N; i++) for (let j = i+1; j < N; j++){
-    const a = pts[i], b = pts[j], d = (a.x-b.x)**2 + (a.y-b.y)**2 + (a.z-b.z)**2;
-    if (d < 0.028) links.push([i, j]);
-  }
-  const sats = [0, 1, 2, 3].map(k => ({tilt: 0.4 + k*0.7, spd: 0.6 + k*0.25, ph: k*1.7, rad: 1.25 + k*0.12, trail: []}));
-  const bolts = [];
-  let W, H, R, col = [...COLORS.idle], rotY = 0, rotX = 0.35, t = 0;
-  function size(){
-    const dpr = Math.min(devicePixelRatio || 1, 2), b = cv.getBoundingClientRect();
-    cv.width = b.width*dpr; cv.height = b.height*dpr; ctx.setTransform(dpr,0,0,dpr,0,0);
-    W = b.width; H = b.height; R = Math.min(W, H) * 0.25;
-  }
+  const cv = $("#orb"), c = cv.getContext("2d");
+  const MOODCOL = { idle:[[0,229,255],[255,60,220]], listening:[[61,255,168],[0,229,255]], thinking:[[170,110,255],[0,229,255]], speaking:[[255,60,220],[255,200,80]] };
+  const TOD = { MORNING:[[255,190,120],[255,120,160]], DAY:null, EVENING:[[255,120,80],[200,80,255]], NIGHT:[[90,110,255],[180,60,255]] };
+  const rgba = (q, a) => `rgba(${q[0]|0},${q[1]|0},${q[2]|0},${a})`, mix = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
+  const N = 2200, stars = [];
+  for (let i = 0; i < N; i++){ const arm = i % 3, r = Math.pow(Math.random(), .55) * .95 + .05;
+    stars.push({arm, r, a0: arm * 2.094 + r * 5.4 + (Math.random() - .5) * (.45 + r * .5), y: (Math.random() - .5) * .08 * (1.2 - r), tw: Math.random() * 6.28, sz: Math.random() < .03 ? 2.4 : .8 + Math.random() * .9}); }
+  const nebulae = Array.from({length: 9}, (_, i) => ({arm: i % 3, r: .3 + (i / 9) * .6, s: .12 + Math.random() * .1}));
+  let W, H, spin = 0, tiltX = 1.05, tiltY = 0, userTilt = 0, userTiltX = 0, dive = 0, col = [0,229,255], col2 = [255,60,220], hole = .3, t = 0;
+  function size(){ const dpr = Math.min(devicePixelRatio || 1, 2), b = cv.getBoundingClientRect(); cv.width = b.width * dpr; cv.height = b.height * dpr; c.setTransform(dpr, 0, 0, dpr, 0, 0); W = b.width; H = b.height; }
   addEventListener("resize", size); size();
-  function ring(cx, cy, r, w, a0, len, speed, alpha, dash, c){
-    ctx.save(); ctx.translate(cx, cy); ctx.rotate(t*speed);
-    ctx.strokeStyle = `rgba(${c},${alpha})`; ctx.lineWidth = w; if (dash) ctx.setLineDash(dash);
-    ctx.beginPath(); ctx.arc(0, 0, r, a0, a0 + len); ctx.stroke(); ctx.restore();
-  }
-  function bolt(cx, cy){            // jagged lightning from the core to the shell
-    const a = Math.random()*6.283, len = R*(0.9 + Math.random()*0.5), seg = 9, p = [[cx, cy]];
-    for (let i = 1; i <= seg; i++){
-      const d = len*i/seg, j = (Math.random() - 0.5) * R * 0.22;
-      p.push([cx + Math.cos(a)*d - Math.sin(a)*j, cy + Math.sin(a)*d + Math.cos(a)*j]);
-    }
-    bolts.push({p, life: 1});
+  // drag the galaxy to tilt it (the orb also follows the mouse / your hand / motion)
+  let drag = null;
+  cv.style.pointerEvents = "auto"; cv.style.cursor = "grab";
+  cv.addEventListener("pointerdown", e => { drag = [e.clientX, e.clientY, userTilt, userTiltX]; cv.setPointerCapture(e.pointerId); cv.style.cursor = "grabbing"; });
+  cv.addEventListener("pointermove", e => { if (!drag) return; userTilt = drag[2] + (e.clientX - drag[0]) * .006; userTiltX = Math.max(-.8, Math.min(.4, drag[3] + (e.clientY - drag[1]) * .006)); });
+  cv.addEventListener("pointerup", () => { drag = null; cv.style.cursor = "grab"; });
+  function palette(){ const h = new Date().getHours(); return TOD[h < 10 ? "MORNING" : h < 17 ? "DAY" : h < 20 ? "EVENING" : "NIGHT"]; }
+  function project(x, y, z){
+    const ty = tiltY, tx = tiltX;
+    const x1 = x * Math.cos(ty) - z * Math.sin(ty), z1 = x * Math.sin(ty) + z * Math.cos(ty);
+    const y2 = y * Math.cos(tx) - z1 * Math.sin(tx), z2 = y * Math.sin(tx) + z1 * Math.cos(tx);
+    const R = Math.min(W * .5, H * .62) * .78 * (1 + dive * 1.6), f = 2.4 / (2.4 + z2 * (1 + dive * 2));
+    return [W / 2 + x1 * R * f, H / 2 - 10 + y2 * R * f, z2, f];
   }
   function frame(){
-    t += 0.016;
-    orb.level += (orb.target - orb.level) * 0.15;
-    orb.gx += (orb.tgx - orb.gx) * 0.05; orb.gy += (orb.tgy - orb.gy) * 0.05;
-    if (orb.state === "speaking") orb.target = 0.3 + Math.abs(Math.sin(t*9))*0.4*Math.random();
-    else if (orb.state === "thinking") orb.target = 0.2 + Math.sin(t*3)*0.1;
-    else if (orb.state === "idle") orb.target = (FEAT.viz && FREQ) ? Math.min(0.95, FREQ.reduce((a, b) => a + b, 0) / FREQ.length / 128 * 2.4)
-                                               : 0.05 + (motion.on ? motion.level*3 : 0);
-    orb.warp = orb.state === "thinking" ? 1 : orb.state === "speaking" ? 0.5 : 0;
-    const goal = COLORS[orb.state]; for (let k = 0; k < 3; k++) col[k] += (goal[k] - col[k]) * 0.06;
-    const c = col.map(Math.round).join(","), m = "255,43,214";
-    ctx.clearRect(0, 0, W, H);
-    const cx = W/2 + orb.gx*R*0.18, cy = H/2 - 10 + orb.gy*R*0.12, amp = orb.level;
-    rotY += 0.004 + amp*0.025 + (orb.state === "thinking" ? 0.02 : 0);
-    const ry = rotY + orb.gx*0.6, rx = rotX + orb.gy*0.4;
-    ctx.globalCompositeOperation = "lighter";
-    // core glow (double, cyan + magenta)
-    let g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R*1.7);
-    g.addColorStop(0, `rgba(${c},${0.4 + amp*0.5})`); g.addColorStop(0.3, `rgba(${c},0.10)`); g.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-    g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R*0.55);
-    g.addColorStop(0, `rgba(255,255,255,${0.35 + amp*0.6})`); g.addColorStop(0.4, `rgba(${m},${0.15 + amp*0.3})`); g.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R*0.55, 0, 6.283); ctx.fill();
-    // project points
-    const cy_ = Math.cos(ry), sy = Math.sin(ry), cx_ = Math.cos(rx), sx = Math.sin(rx), P = [];
-    for (const p of pts){
-      const n = 1 + amp * 0.6 * Math.sin(p.s + t*4 + p.y*5) + 0.03*Math.sin(p.s + t);
-      let x = p.x*n, y = p.y*n, z = p.z*n;
-      const x1 = x*cy_ - z*sy, z1 = x*sy + z*cy_;
-      const y1 = y*cx_ - z1*sx, z2 = y*sx + z1*cx_;
-      const f = 2.6 / (2.6 + z2);
-      P.push([cx + x1*R*f, cy + y1*R*f, z2, p.y]);
+    t += .016;
+    // mood level (same feel as before) + music visualizer / live mic
+    orb.level += (orb.target - orb.level) * .15;
+    if (orb.state === "speaking") orb.target = .3 + Math.abs(Math.sin(t * 9)) * .4 * Math.random();
+    else if (orb.state === "thinking") orb.target = .2 + Math.sin(t * 3) * .08;
+    else if (orb.state === "idle") orb.target = (FEAT.viz && FREQ) ? Math.min(.95, FREQ.reduce((a, b) => a + b, 0) / FREQ.length / 128 * 2.4) : .05 + (motion.on ? motion.level * 3 : 0);
+    const lvl = orb.level, pal = palette(), mc = MOODCOL[orb.state];
+    col = mix(col, pal ? mix(mc[0], pal[0], .35) : mc[0], .05); col2 = mix(col2, pal ? mix(mc[1], pal[1], .35) : mc[1], .05);
+    dive += ((orb.state === "thinking" ? 1 : 0) - dive) * .04;                   // thought dive
+    orb.warp = orb.state === "thinking" ? 1 : orb.state === "speaking" ? .5 : 0;  // background starfield speed
+    spin += .0022 + (orb.state === "thinking" ? .012 : 0) + lvl * .006 + dive * .02;
+    orb.gx += (orb.tgx - orb.gx) * .04; orb.gy += (orb.tgy - orb.gy) * .04;
+    tiltY = userTilt + orb.gx * .6 + t * .02; tiltX = 1.05 + userTiltX + orb.gy * .25;   // 3D tilt: drag + mouse/hand
+    hole += (galaxy.workload - hole) * .02;
+
+    c.clearRect(0, 0, W, H);
+    c.globalCompositeOperation = "lighter";
+    // voice nebula
+    for (const n of nebulae){
+      const a = n.arm * 2.094 + n.r * 5.4 + spin * (1.7 - n.r), [x, y, , f] = project(Math.cos(a) * n.r, 0, Math.sin(a) * n.r);
+      const rad = Math.min(W, H) * n.s * f * (1 + lvl * (orb.state === "speaking" ? 1.4 : .5)) * (1 + dive);
+      const g = c.createRadialGradient(x, y, 0, x, y, rad), cc = n.arm === 1 ? col2 : col;
+      g.addColorStop(0, rgba(cc, .12 + lvl * .14)); g.addColorStop(1, rgba(cc, 0)); c.fillStyle = g; c.beginPath(); c.arc(x, y, rad, 0, 6.283); c.fill();
     }
-    ctx.lineWidth = 0.6;
-    for (const [i, j] of links){
-      const a = P[i], b = P[j], d = (2 - a[2] - b[2]) / 4;
-      ctx.strokeStyle = (a[3] > 0.55 || a[3] < -0.55) ? `rgba(${m},${0.05 + d*0.3})` : `rgba(${c},${0.06 + d*0.3})`;
-      ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+    // stars (+ listening waves, + warp streaks while diving)
+    const P = new Array(N), listening = orb.state === "listening";
+    for (let i = 0; i < N; i++){
+      const s = stars[i]; let r = s.r;
+      if (listening) r *= 1 + Math.sin(s.r * 18 - t * 6) * .028 * (lvl + .2);
+      const a = s.a0 + spin * (1.7 - s.r), p = project(Math.cos(a) * r, s.y, Math.sin(a) * r); P[i] = p;
+      const cc = mix(col, col2, s.r), b = .35 + .65 * Math.abs(Math.sin(s.tw + t * 2)), sz = s.sz * p[3] * (1 + dive);
+      c.fillStyle = rgba(cc, b * (1 - s.r * .35) * Math.min(1, p[3] * 1.2));
+      if (dive > .2){ const dx = p[0] - W / 2, dy = p[1] - H / 2; c.strokeStyle = c.fillStyle; c.lineWidth = sz; c.beginPath(); c.moveTo(p[0], p[1]); c.lineTo(p[0] + dx * .06 * dive, p[1] + dy * .06 * dive); c.stroke(); }
+      else c.fillRect(p[0], p[1], sz, sz);
     }
-    for (const a of P){
-      const d = (1 - a[2]) / 2;
-      ctx.fillStyle = `rgba(${c},${0.25 + d*0.75})`;
-      ctx.beginPath(); ctx.arc(a[0], a[1], 0.6 + d*1.7, 0, 6.283); ctx.fill();
-    }
-    // lightning while thinking / speaking
-    if ((orb.state === "thinking" && Math.random() < 0.35) || (orb.state === "speaking" && Math.random() < 0.12)) bolt(cx, cy);
-    for (let i = bolts.length - 1; i >= 0; i--){
-      const b = bolts[i]; b.life -= 0.08; if (b.life <= 0){ bolts.splice(i, 1); continue; }
-      ctx.strokeStyle = `rgba(255,255,255,${b.life})`; ctx.lineWidth = 1.6; ctx.shadowBlur = 14; ctx.shadowColor = `rgb(${m})`;
-      ctx.beginPath(); b.p.forEach(([x, y], k) => k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke(); ctx.shadowBlur = 0;
-    }
-    // audio spectrum ring
-    const bars = 120;
-    for (let k = 0; k < bars; k++){
-      let v;
-      if ((orb.state === "listening" || (FEAT.viz && orb.state === "idle")) && FREQ) v = FREQ[Math.floor((k < bars/2 ? k : bars - k) / (bars/2) * FREQ.length * 0.7)] / 255;
-      else v = amp * (0.4 + 0.6*Math.abs(Math.sin(k*0.37 + t*6))) * (orb.state === "idle" ? 0.4 : 1);
-      const a = k / bars * 6.283 - 1.5708, r0 = R*1.2, r1 = r0 + 4 + v*R*0.55;
-      ctx.strokeStyle = k % 2 ? `rgba(${c},${0.35 + v})` : `rgba(${m},${0.25 + v})`; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.moveTo(cx + Math.cos(a)*r0, cy + Math.sin(a)*r0); ctx.lineTo(cx + Math.cos(a)*r1, cy + Math.sin(a)*r1); ctx.stroke();
-    }
-    // orbiting satellites with trails
-    for (const s of sats){
-      const a = t*s.spd*(1 + amp*2) + s.ph, x = Math.cos(a)*R*s.rad, y = Math.sin(a)*R*s.rad*0.32;
-      const px = cx + x*Math.cos(s.tilt) - y*Math.sin(s.tilt), py = cy + x*Math.sin(s.tilt) + y*Math.cos(s.tilt);
-      s.trail.push([px, py]); if (s.trail.length > 26) s.trail.shift();
-      s.trail.forEach(([x2, y2], k) => { ctx.fillStyle = `rgba(${k % 2 ? c : m},${k/26*0.6})`; ctx.beginPath(); ctx.arc(x2, y2, 1 + k/26*2, 0, 6.283); ctx.fill(); });
-      ctx.fillStyle = "#fff"; ctx.shadowBlur = 16; ctx.shadowColor = `rgb(${c})`;
-      ctx.beginPath(); ctx.arc(px, py, 3, 0, 6.283); ctx.fill(); ctx.shadowBlur = 0;
-    }
-    // shockwaves
-    for (let i = orb.waves.length - 1; i >= 0; i--){
-      const w = orb.waves[i]; w.r += 0.035; w.a -= 0.018; if (w.a <= 0){ orb.waves.splice(i, 1); continue; }
-      ctx.strokeStyle = `rgba(${i % 2 ? m : c},${w.a})`; ctx.lineWidth = 3*w.a;
-      ctx.beginPath(); ctx.arc(cx, cy, R*w.r, 0, 6.283); ctx.stroke();
-    }
-    // HUD rings (arc-reactor style)
-    ring(cx, cy, R*1.38, 1, 0, 6.283, 0.05, 0.18, [2, 6], c);
-    ring(cx, cy, R*1.85, 2.5, 0, 1.2, 0.25, 0.7, null, c); ring(cx, cy, R*1.85, 2.5, 3.14, 1.2, 0.25, 0.7, null, m);
-    ring(cx, cy, R*1.95, 1, 0.5, 4.2, -0.12, 0.35, null, c);
-    ring(cx, cy, R*2.02, 6, 0, 6.283, -0.03, 0.12, [1, 10], m);
-    ring(cx, cy, R*2.12, 1.5, 1, 0.6, 0.4 + amp, 0.6, null, c); ring(cx, cy, R*2.12, 1.5, 4, 0.9, 0.4 + amp, 0.6, null, m);
-    ctx.save(); ctx.translate(cx, cy); ctx.rotate(-t*0.08);
-    for (let k = 0; k < 72; k++){
-      ctx.rotate(6.283/72); ctx.strokeStyle = `rgba(${c},${k % 6 ? 0.2 : 0.6})`;
-      ctx.beginPath(); ctx.moveTo(R*2.2, 0); ctx.lineTo(R*(k % 6 ? 2.23 : 2.28), 0); ctx.stroke();
-    }
-    ctx.restore();
-    // target-lock brackets when the motion sensor sees you
-    if (motion.on && motion.present){
-      const s = R*0.35 + Math.sin(t*6)*4, bx = W/2 + (0.5 - motion.cx)*W*0.6, by = H/2 + (motion.cy - 0.5)*H*0.5;
-      ctx.strokeStyle = `rgba(${m},0.8)`; ctx.lineWidth = 2;
-      for (const [dx, dy] of [[-1,-1],[1,-1],[-1,1],[1,1]]){
-        ctx.beginPath(); ctx.moveTo(bx + dx*s, by + dy*s*0.6); ctx.lineTo(bx + dx*s, by + dy*(s*0.6 - 12)); ctx.moveTo(bx + dx*s, by + dy*s*0.6); ctx.lineTo(bx + dx*(s - 12), by + dy*s*0.6); ctx.stroke();
-      }
-      ctx.globalCompositeOperation = "source-over";
-      ctx.font = `600 9px Orbitron, monospace`; ctx.fillStyle = `rgba(${m},0.9)`; ctx.textAlign = "center";
-      ctx.fillText("TARGET: " + NAME.toUpperCase(), bx, by - s*0.6 - 6);
-    }
-    ctx.globalCompositeOperation = "source-over";
-    ctx.font = `600 ${Math.max(11, R*0.09)}px Orbitron, monospace`; ctx.textAlign = "center";
-    ctx.fillStyle = `rgba(${c},0.9)`; ctx.fillText("J.U.L.Y", cx, cy + R*2.45);
+    for (const ns of galaxy.newStars){ const a = ns.a0 + spin * (1.7 - ns.r), p = project(Math.cos(a) * ns.r, 0, Math.sin(a) * ns.r); ns.glow = Math.max(0, ns.glow - .003);
+      c.fillStyle = rgba([255,220,140], .55 + ns.glow * .45); c.beginPath(); c.arc(p[0], p[1], 1.5 + ns.glow * 3, 0, 6.283); c.fill(); }
+    // black hole core: size = workload
+    const [cx, cy] = project(0, 0, 0), hr = Math.min(W, H) * (.025 + hole * .045) * (1 + lvl * .15);
+    const ring = c.createRadialGradient(cx, cy, hr * .9, cx, cy, hr * 2.6); ring.addColorStop(0, rgba([255,215,150], .95)); ring.addColorStop(.25, rgba(col2, .5)); ring.addColorStop(1, "rgba(0,0,0,0)");
+    c.fillStyle = ring; c.beginPath(); c.arc(cx, cy, hr * 2.6, 0, 6.283); c.fill();
+    c.globalCompositeOperation = "source-over"; c.fillStyle = "#000"; c.beginPath(); c.arc(cx, cy, hr, 0, 6.283); c.fill(); c.globalCompositeOperation = "lighter";
+    // shock rings (mood changes, speaking, pulses)
+    if (orb.state === "speaking" && Math.random() < .06) orb.waves.push({r: .2, a: .8});
+    orb.waves = orb.waves.filter(w => (w.r += .012, w.a -= .012) > 0);
+    for (const w of orb.waves){ c.strokeStyle = rgba(col2, w.a); c.lineWidth = 2; c.beginPath();
+      for (let k = 0; k <= 60; k++){ const a = k / 60 * 6.283, [x, y] = project(Math.cos(a) * w.r * 1.2, 0, Math.sin(a) * w.r * 1.2); k ? c.lineTo(x, y) : c.moveTo(x, y); } c.stroke(); }
+    // comets = new emails
+    galaxy.comets = galaxy.comets.filter(cm => {
+      cm.x += cm.vx; cm.y += cm.vy; const X = cm.x * W, Y = cm.y * H;
+      const g = c.createLinearGradient(X, Y, X - 140, Y - 30); g.addColorStop(0, "rgba(255,230,170,.95)"); g.addColorStop(1, "rgba(255,190,80,0)");
+      c.strokeStyle = g; c.lineWidth = 3; c.beginPath(); c.moveTo(X, Y); c.lineTo(X - 140, Y - 30); c.stroke();
+      c.fillStyle = "#fff"; c.beginPath(); c.arc(X, Y, 3.5, 0, 6.283); c.fill();
+      c.globalCompositeOperation = "source-over"; c.font = "12px Rajdhani, Inter, sans-serif"; c.fillStyle = "rgba(255,220,150,.95)"; c.fillText("✉ " + cm.from, X + 10, Y - 8); c.globalCompositeOperation = "lighter";
+      if (Math.hypot(X - cx, Y - cy) < Math.min(W, H) * .22 || cm.x > 1.1){
+        galaxy.newStars.push({r: .3 + Math.random() * .5, a0: Math.random() * 6.283, glow: 1}); if (galaxy.newStars.length > 40) galaxy.newStars.shift();
+        galaxy.toast("✉ NEW EMAIL · " + cm.from.toUpperCase(), [255,200,120]); return false; }
+      return true; });
+    // supernovas = finished tasks
+    galaxy.novas = galaxy.novas.filter(n => { if (n.i < 0) n.i = Math.floor(Math.random() * N * .7) + N * .2 | 0; n.k += .018; const p = P[n.i]; if (!p) return false;
+      const r = n.k * Math.min(W, H) * .2, g = c.createRadialGradient(p[0], p[1], 0, p[0], p[1], r + 10);
+      g.addColorStop(0, rgba([255,255,255], Math.max(0, 1 - n.k))); g.addColorStop(.4, rgba([255,200,120], Math.max(0, .8 - n.k))); g.addColorStop(1, "rgba(0,0,0,0)");
+      c.fillStyle = g; c.beginPath(); c.arc(p[0], p[1], r + 10, 0, 6.283); c.fill();
+      c.strokeStyle = rgba([61,255,168], Math.max(0, 1 - n.k)); c.lineWidth = 2; c.beginPath(); c.arc(p[0], p[1], r * 1.3, 0, 6.283); c.stroke();
+      if (!n.said){ n.said = 1; galaxy.toast("✓ " + n.label, [61,255,168]); }
+      return n.k < 1.2; });
+    // shooting stars = wake word
+    galaxy.shooters = galaxy.shooters.filter(sh => { sh.d -= sh.sp;
+      const [x, y] = project(Math.cos(sh.a) * sh.d, 0, Math.sin(sh.a) * sh.d), [x2, y2] = project(Math.cos(sh.a) * (sh.d + .25), 0, Math.sin(sh.a) * (sh.d + .25));
+      const g = c.createLinearGradient(x, y, x2, y2); g.addColorStop(0, "rgba(255,255,255,1)"); g.addColorStop(1, rgba([61,255,168], 0));
+      c.strokeStyle = g; c.lineWidth = 2.5; c.beginPath(); c.moveTo(x, y); c.lineTo(x2, y2); c.stroke(); return sh.d > .05; });
+    c.globalCompositeOperation = "source-over";
+    // event captions
+    galaxy.toasts = galaxy.toasts.filter(tt => (tt.life -= .005) > 0).slice(-3);
+    galaxy.toasts.forEach((tt, i) => { c.font = "11px Orbitron, monospace"; c.textAlign = "center"; c.fillStyle = rgba(tt.col, Math.min(1, tt.life * 2)); c.fillText(tt.txt, W / 2, 22 + i * 18); });
+    c.textAlign = "left";
     requestAnimationFrame(frame);
   }
   frame();
 })();
 
-/* ---------------- background: hex grid + warp stars + data rain ---------------- */
+/* ---------------- background: deep space (nebulae, star layers, distant galaxies, dust, shooting stars) ---------------- */
 (function(){
   const cv = $("#bg"), ctx = cv.getContext("2d");
-  let W, H, hex, stars = [], rain = [];
-  const GLY = "01ABCDEF<>/#*+=JULY".split("");
-  function size(){
-    W = cv.width = innerWidth; H = cv.height = innerHeight;
-    hex = document.createElement("canvas"); hex.width = W; hex.height = H;
-    const h = hex.getContext("2d"), s = 26, hh = s*Math.sqrt(3);
-    h.strokeStyle = "rgba(0,229,255,.045)"; h.lineWidth = 1;
-    for (let y = 0, r = 0; y < H + hh; y += hh/2, r++) for (let x = (r % 2) * s*1.5; x < W + s*3; x += s*3){
-      h.beginPath(); for (let k = 0; k < 6; k++){ const a = k*Math.PI/3; h.lineTo(x + s*Math.cos(a), y + s*Math.sin(a)); } h.closePath(); h.stroke();
+  let W, H, sky, twinkle = [], warp = [], dust = [], shooting = [], last = 0, t = 0, px = 0, py = 0;
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  function paintSky(){
+    // pre-rendered once per resize: deep gradient, soft nebula clouds, faint static stars, tiny distant galaxies
+    sky = document.createElement("canvas"); sky.width = W; sky.height = H;
+    const s = sky.getContext("2d");
+    const base = s.createRadialGradient(W * .5, H * .45, 0, W * .5, H * .45, Math.max(W, H) * .8);
+    base.addColorStop(0, "#07101f"); base.addColorStop(.6, "#040814"); base.addColorStop(1, "#01030a");
+    s.fillStyle = base; s.fillRect(0, 0, W, H);
+    s.globalCompositeOperation = "lighter";
+    const NEB = [[0,229,255], [255,60,220], [150,90,255], [60,120,255], [255,120,180]];
+    for (let i = 0; i < 14; i++){
+      const x = Math.random() < .5 ? rnd(0, W * .3) : rnd(W * .7, W), y = rnd(0, H), r = rnd(.12, .32) * Math.max(W, H), c = NEB[i % NEB.length];
+      const g = s.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, `rgba(${c},.075)`); g.addColorStop(.5, `rgba(${c},.03)`); g.addColorStop(1, `rgba(${c},0)`);
+      s.fillStyle = g; s.beginPath(); s.ellipse(x, y, r, r * rnd(.45, .8), rnd(0, 3.14), 0, 6.283); s.fill();
     }
-    stars = Array.from({length: 260}, () => ({x: (Math.random() - .5)*W, y: (Math.random() - .5)*H, z: Math.random()*W}));
-    rain = Array.from({length: Math.floor(W/28)}, (_, i) => ({x: i*28 + 6, y: Math.random()*H, v: 1 + Math.random()*3}));
+    for (let i = 0; i < Math.floor(W * H / 2200); i++){
+      const a = Math.random(), sz = a > .985 ? 1.6 : a > .9 ? 1.1 : .7;
+      s.fillStyle = `rgba(${Math.random() < .2 ? "200,220,255" : Math.random() < .5 ? "255,240,230" : "190,240,255"},${.15 + Math.random() * .5})`; s.fillRect(Math.random() * W, Math.random() * H, sz, sz);
+    }
+    for (let i = 0; i < 4; i++){   // tiny far-away spiral galaxies
+      const x = Math.random() < .5 ? rnd(W * .04, W * .22) : rnd(W * .78, W * .96), y = rnd(H * .1, H * .9), r = rnd(10, 22), rot = rnd(0, 3.14), tilt = rnd(.3, .6);
+      const g = s.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, "rgba(255,240,220,.35)"); g.addColorStop(.3, "rgba(180,170,255,.12)"); g.addColorStop(1, "rgba(0,0,0,0)");
+      s.save(); s.translate(x, y); s.rotate(rot); s.scale(1, tilt); s.translate(-x, -y); s.fillStyle = g; s.beginPath(); s.arc(x, y, r, 0, 6.283); s.fill();
+      for (let k = 0; k < 80; k++){ const arm = k % 2, f = k / 80, a = arm * 3.14 + f * 5, rr = f * r;
+        s.fillStyle = `rgba(220,225,255,${.25 * (1 - f)})`; s.fillRect(x + Math.cos(a) * rr, y + Math.sin(a) * rr, 1, 1); }
+      s.restore();
+    }
+    s.globalCompositeOperation = "source-over";
+  }
+  function size(){
+    W = cv.width = innerWidth; H = cv.height = innerHeight; paintSky();
+    twinkle = Array.from({length: 140}, () => ({x: Math.random() * W, y: Math.random() * H, p: Math.random() * 6.28, sp: rnd(.5, 2), d: rnd(.2, 1), big: Math.random() < .12}));
+    warp = Array.from({length: 180}, () => ({x: (Math.random() - .5) * W, y: (Math.random() - .5) * H, z: Math.random() * W}));
+    dust = Array.from({length: 70}, () => ({x: Math.random() * W, y: Math.random() * H, v: rnd(.05, .25), r: rnd(.6, 1.8), d: rnd(.3, 1)}));
   }
   addEventListener("resize", size); size();
-  let last = 0;
   function frame(ts){
     requestAnimationFrame(frame);
-    if (ts - last < 33) return; last = ts;           // ~30fps is plenty for the background
-    ctx.fillStyle = "rgba(2,7,15,.35)"; ctx.fillRect(0, 0, W, H);
-    ctx.drawImage(hex, 0, 0);
-    const sp = 2 + orb.warp*18 + orb.level*6, cx = W/2, cy = H/2;
-    for (const s of stars){
-      const pz = s.z; s.z -= sp;
-      if (s.z < 1){ s.x = (Math.random() - .5)*W; s.y = (Math.random() - .5)*H; s.z = W; continue; }
-      const x = cx + s.x/s.z*W*0.5, y = cy + s.y/s.z*H*0.5, px = cx + s.x/pz*W*0.5, py = cy + s.y/pz*H*0.5;
-      const b = 1 - s.z/W;
-      ctx.strokeStyle = orb.state === "thinking" ? `rgba(200,120,255,${b})` : `rgba(125,249,255,${b*0.8})`;
-      ctx.lineWidth = b*2; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(x, y); ctx.stroke();
+    if (ts - last < 33) return; last = ts; t += .033;   // ~30fps is plenty for the background
+    px += ((orb.gx || 0) * 12 - px) * .05; py += ((orb.gy || 0) * 8 - py) * .05;        // gentle parallax with the galaxy tilt
+    ctx.drawImage(sky, -px * .3, -py * .3, W + 0, H + 0);
+    // twinkling near stars (move a little more = depth)
+    for (const s of twinkle){
+      const b = .3 + .7 * Math.abs(Math.sin(s.p + t * s.sp)), x = s.x - px * s.d, y = s.y - py * s.d;
+      ctx.fillStyle = `rgba(220,240,255,${b * .8})`; ctx.fillRect(x, y, 1.4, 1.4);
+      if (s.big && b > .8){ ctx.strokeStyle = `rgba(180,230,255,${(b - .8) * 2})`; ctx.lineWidth = .7;
+        ctx.beginPath(); ctx.moveTo(x - 5, y + .7); ctx.lineTo(x + 6, y + .7); ctx.moveTo(x + .7, y - 5); ctx.lineTo(x + .7, y + 6); ctx.stroke(); }
     }
-    ctx.font = "12px Consolas, monospace";
-    for (const r of rain){
-      if (r.x > W*0.25 && r.x < W*0.75) continue;    // keep the centre clean
-      r.y += r.v*(1 + orb.warp*2); if (r.y > H){ r.y = -20; r.v = 1 + Math.random()*3; }
-      ctx.fillStyle = Math.random() < 0.03 ? "rgba(255,43,214,.5)" : "rgba(0,229,255,.16)";
-      ctx.fillText(GLY[(Math.random()*GLY.length)|0], r.x, r.y);
+    // drifting space dust
+    for (const d of dust){ d.x += d.v * (1 + orb.warp * 3); if (d.x > W + 5) d.x = -5;
+      ctx.fillStyle = `rgba(160,200,255,${.12 * d.d})`; ctx.beginPath(); ctx.arc(d.x - px * d.d, d.y - py * d.d, d.r, 0, 6.283); ctx.fill(); }
+    // warp streaks only when July is busy (thinking / speaking)
+    if (orb.warp > .05){
+      const sp = 4 + orb.warp * 22 + orb.level * 6, cx = W / 2, cy = H / 2;
+      for (const s of warp){
+        const pz = s.z; s.z -= sp;
+        if (s.z < 1){ s.x = (Math.random() - .5) * W; s.y = (Math.random() - .5) * H; s.z = W; continue; }
+        const x = cx + s.x / s.z * W * .5, y = cy + s.y / s.z * H * .5, x0 = cx + s.x / pz * W * .5, y0 = cy + s.y / pz * H * .5, b = (1 - s.z / W) * orb.warp;
+        ctx.strokeStyle = orb.state === "thinking" ? `rgba(200,140,255,${b})` : `rgba(140,240,255,${b * .8})`; ctx.lineWidth = b * 2;
+        ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x, y); ctx.stroke();
+      }
     }
+    // an occasional shooting star across the sky
+    if (Math.random() < .004) shooting.push({x: rnd(W * .1, W * .9), y: rnd(0, H * .4), vx: rnd(7, 12) * (Math.random() < .5 ? -1 : 1), vy: rnd(3, 6), life: 1});
+    shooting = shooting.filter(s => { s.x += s.vx; s.y += s.vy; s.life -= .03;
+      const g = ctx.createLinearGradient(s.x, s.y, s.x - s.vx * 9, s.y - s.vy * 9); g.addColorStop(0, `rgba(255,255,255,${s.life})`); g.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.strokeStyle = g; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.lineTo(s.x - s.vx * 9, s.y - s.vy * 9); ctx.stroke(); return s.life > 0; });
   }
   requestAnimationFrame(frame);
 })();
@@ -756,7 +767,7 @@ function gestureAction(name){
   if (name === "Thumb_Down" && approving){ hint("👎 DENIED"); return decide(false); }
   if (name === "Swipe"){ hint("👋 DISMISSED"); speechSynthesis.cancel(); setState("idle"); $("#toasts").innerHTML = ""; return; }
   if (name === "Closed_Fist"){ hint("✊ STOP"); speechSynthesis.cancel(); setState("idle"); return; }
-  if (name === "Open_Palm" && !busy && orb.state !== "speaking"){ hint("✋ LISTENING"); armed = true; speak("Yes?"); return; }
+  if (name === "Open_Palm" && !busy && orb.state !== "speaking"){ hint("✋ LISTENING"); galaxy.shoot(); armed = true; speak("Yes?"); return; }
   if (name === "Victory"){ hint("✌ SCREENSHOT"); return send("take a screenshot"); }
   if (name === "ILoveYou"){ hint("🤟"); return sayLine("Love you too, " + NAME + "."); }
   if (name === "Pointing_Up"){ hint("☝ VOLUME UP"); return send("volume up"); }
@@ -840,7 +851,7 @@ function clapCheck(){
   const now = Date.now();
   if (peak > 0.5 && peak > clapEnv * 5 && now - clapLast > 120){
     if (now - clapLast > 200 && now - clapLast < 900 && clapPrev !== clapLast){
-      clapPrev = now; hint("👏 YES?"); armed = true; speak("Yes, " + NAME + "?");
+      clapPrev = now; galaxy.shoot(); hint("👏 YES?"); armed = true; speak("Yes, " + NAME + "?");
     }
     clapLast = now;
   }
@@ -969,7 +980,7 @@ function addMsg(kind, html, tools){
 addMsg("j", `Good ${new Date().getHours() < 12 ? "morning" : new Date().getHours() < 18 ? "afternoon" : "evening"}, ${esc(NAME)}. All systems online.`);
 let busy = false, voiceOn = localStorage.getItem("july.mute") !== "1", followUntil = 0, followMs = 8000;
 // quick commands July handles herself, without asking the AI
-function localCommand(text){
+function localCommand(text, how = ""){
   const t = text.toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim(), words = t.split(" ").length;
   const say = line => { addMsg("j", esc(line)); if (voiceOn) speak(line); };
   if (featureCommand(t)) return true;
@@ -980,7 +991,11 @@ function localCommand(text){
   }
   if (/^(mute|voice off|be quiet|stop talking|silent mode)$/.test(t)){ say("Okay, I'll stay quiet."); voiceOn = false; localStorage.setItem("july.mute", "1"); return true; }
   if (/^(unmute|voice on|talk to me|speak again)$/.test(t)){ voiceOn = true; localStorage.removeItem("july.mute"); say("I'm back."); return true; }
-  if (/^(shut down|shutdown|quit|exit|close july|turn off|power off|go to sleep|goodbye|bye)( july)?$/.test(t)){
+  // "shut down", "shut down yourself", "can you please shut down", "close the app", "goodbye"...
+  // (not "don't shut down", and not about the computer: July never turns off the PC)
+  if (words <= 16 && !/\b(don t|dont|do not|never|computer|pc|laptop|windows)\b/.test(t) &&
+      (words <= 4 || /\b(you|yourself|july|please|now)\b/.test(t)) &&
+      /\b(shut ?down|shut yourself down|close (the app|yourself|july|the window)|turn (yourself |july )?off|power off|go to sleep|goodbye|good bye)\b|^(quit|exit|bye)( july)?$/.test(t)){
     const bye = "Shutting down. Double-click my icon when you need me, " + NAME + ".";
     addMsg("j", esc(bye));
     const done = () => { api("/api/quit", {}).catch(() => {}); setTimeout(() => window.close(), 800); };
@@ -990,9 +1005,9 @@ function localCommand(text){
   if (/^(stop|cancel|shut up|never mind|nevermind)$/.test(t)){ speechSynthesis.cancel(); setState("idle"); return true; }
   return false;
 }
-async function send(text, voice = false){
+async function send(text, voice = false, how = ""){
   text = text.trim(); if (!text || busy || document.body.classList.contains("locked")) return;
-  if (localCommand(text)){ addMsg("you", esc(text)); return; }
+  if (localCommand(text, how)){ addMsg("you", esc(text)); return; }
   busy = true; addMsg("you", esc(text)); setState("thinking"); $("#interim").textContent = "";
   try {
     const r = await api("/api/chat", {text, voice});
@@ -1093,8 +1108,8 @@ function makeRec(){
     dbg("heard: " + alts.join(" | "));
     // check every alternative the recogniser offers for the wake word
     let m = null; for (const a of alts){ m = a.trim().match(WAKE_RE); if (m) break; }
-    if (m){ if (m[1].trim()) { armed = false; send(m[1], true); } else { armed = true; speak("Yes?"); } }
-    else if (armed || Date.now() < followUntil){ armed = false; followUntil = 0; send(fin, true); }   // follow-up: no need to say "July" again
+    if (m){ galaxy.shoot(); if (m[1].trim()) { armed = false; send(m[1], true); } else { armed = true; speak("Yes?"); } }
+    else if (armed || Date.now() < followUntil){ armed = false; followUntil = 0; send(fin, true, "follow"); }   // follow-up: no need to say "July" again
     else if (fin.split(" ").length <= 4 && /\bmotion\b/i.test(fin)) send(fin, true);                 // "motion on" works without "July"
     else $("#interim").textContent = `HEARD “${fin}” — START WITH “JULY …”`;
   };
@@ -1131,6 +1146,8 @@ $("#micBtn").onclick = () => {          // talk right now without saying "July"
   if (!SR) return addMsg("sys", "VOICE INPUT NEEDS CHROME OR EDGE");
   speechSynthesis.cancel(); wakeOn = true; armed = true; setState("listening"); startRec();
 };
+$("#winMin").onclick = () => api("/api/window", {action: "minimize"}).catch(() => {});
+$("#winClose").onclick = () => api("/api/window", {action: "close"}).catch(() => {});
 addEventListener("keydown", e => { if (e.ctrlKey && e.code === "Space") { e.preventDefault(); $("#micBtn").click(); } });
 
 /* ---------------- dashboard data ---------------- */
@@ -1147,8 +1164,31 @@ function gauge(label, v){
 }
 const fmtWhen = iso => { const d = new Date(iso); return isNaN(d) ? iso : d.toLocaleString([], {weekday:"short", hour:"numeric", minute:"2-digit"}); };
 let notesSince = 0;
+const seen = {mail: null, todos: null, cw: null};
+function galaxyEvents(s){
+  const g = s.google || {}, cv = s.canvas || {};
+  // comets: new unread emails
+  if (g.connected && g.latest){
+    const ids = new Set(g.latest.map(x => x.id));
+    if (seen.mail) g.latest.filter(x => !seen.mail.has(x.id)).forEach(x => galaxy.comet(x.from));
+    seen.mail = ids;
+  }
+  // supernovas: to-dos completed, Canvas items newly submitted
+  const todos = new Map((s.todos || []).map(x => [x.id, x.task]));
+  if (seen.todos) for (const [id, task] of seen.todos) if (!todos.has(id)) galaxy.nova(task);
+  seen.todos = todos;
+  if (cv.connected){
+    const done = new Set((cv.items || []).filter(x => x.submitted).map(x => x.title));
+    if (seen.cw) for (const title of done) if (!seen.cw.has(title)) galaxy.nova(title + " submitted");
+    seen.cw = done;
+  }
+  // black hole: workload = Canvas work due within 3 days + open to-dos + reminders
+  const soon = (cv.items || []).filter(x => !x.submitted && x.due && new Date(x.due) - Date.now() < 3 * 864e5).length;
+  galaxy.workload = Math.max(.12, Math.min(1, soon * .18 + (s.todos || []).length * .07 + (s.reminders || []).length * .04));
+}
 async function refresh(){
   let s; try { s = await api("/api/state?notes_since=" + notesSince); } catch (e) { return; }
+  try { galaxyEvents(s); } catch (e) { dbg("galaxy events: " + e.message); }
   $("#tzName").textContent = s.tz;
   const sy = s.system || {};
   $("#osName").textContent = sy.os || "";

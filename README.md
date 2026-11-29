@@ -12,7 +12,7 @@ Built by [@Somadularavikumar](https://github.com/Somadularavikumar).
 |---|---|
 | 🧠 **Brain** | Google Gemini (free tier). Falls back across several models automatically when one is busy or out of quota. Claude is supported too. |
 | 🗣️ **Voice** | Always listening for "July, …". Talks back with a natural voice (Edge "Emma"). 8-second follow-up window, so you don't repeat her name. |
-| 🖥️ **HUD** | Animated orb (reacts to listening, thinking, speaking), weather, system gauges, agenda, tasks, coursework, spending. |
+| 🌌 **Neural Galaxy HUD** | July is a 3D spiral galaxy in deep space: new emails fly in as comets, finished tasks explode as supernovas, a black-hole core grows with your workload, the galaxy dives to warp while she thinks, and colours follow the time of day. Drag to tilt. Full-screen, with weather, agenda, coursework, tasks and more around it. |
 | 📧 **Gmail + 📅 Calendar** | Search, read, draft. Sending email and creating events always need your approval. |
 | 🎓 **Canvas LMS** | Upcoming assignments (submitted or not), grades, announcements. Read-only. |
 | 🔍 **Research** | Searches the web, reads the top pages in parallel and answers with sources. |
@@ -24,7 +24,8 @@ Built by [@Somadularavikumar](https://github.com/Somadularavikumar).
 | 💻 **Laptop control** | Volume, mute, brightness, play/pause/next track, lock PC, screenshots, low-battery warnings. |
 | 📚 **Study mode** | Pomodoro timer on the orb with lofi music and breaks. "Quiz me on…" asks one question at a time and keeps score. |
 | 🎭 **Personalities** | "Be sarcastic", "hype coach", "formal", "talk like a pirate"… |
-| 🎵 **Visualizer & clap** | The orb dances to music; double-clap to wake her. |
+| 🎵 **Visualizer & clap** | The galaxy dances to music; double-clap to wake her. |
+| 👏 **Open with a clap or her name** | With her window closed, one clap or saying "July" opens her (offline speech recognition, nothing leaves the laptop). |
 | ⏰ **Organizer** | To-dos, reminders (one-off and recurring), notes, memory ("remember that…"), expenses, calculator, daily briefing. |
 | 📱 **Telegram** | Optional: chat with July from your phone and approve actions with buttons. |
 
@@ -48,6 +49,15 @@ copy .env.example .env
    She opens in her own Edge window, greets you and starts listening. Say **"July, what's the weather?"**
 
 Other ways to run her: `python -m july cli` (text chat), `python -m july telegram` (phone bot only), `python -m july voice` (no browser, needs `requirements-voice.txt`).
+
+### Say "July" / clap to open her (optional)
+Download the small offline speech model (~40 MB) once:
+```powershell
+mkdir data\models
+curl -L -o data\modelsosk.zip https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
+tar -xf data\modelsosk.zip -C data\models
+```
+`CLAP_TO_OPEN` (1 = one clap, 2 = double clap, 0 = off) and `VOICE_TO_OPEN` in `.env` control it.
 
 ### Make it a desktop app
 Create a shortcut whose target is
@@ -87,7 +97,7 @@ Set `LLM_PROVIDER=claude` and `ANTHROPIC_API_KEY` (paid). `DAILY_TOKEN_LIMIT` ca
 - **"July, volume 30"**, **"next song"**, **"brightness up"**, **"lock my PC"**, **"take a screenshot"**: laptop control.
 - **"July, study mode 25 minutes"**, **"stop studying"**, **"quiz me on networking"**: study tools.
 - **"July, be sarcastic"** / **"normal mode"**: personality. **"visualizer on"**, **"clap off"**.
-- **"July, shut down"**: quit completely.
+- **"July, shut down"** / "goodbye": quit completely (closing the window instead keeps her listening for a clap or her name).
 
 Use Chrome or Edge (they have built-in speech recognition). Allow the microphone (and the camera for motion) the first time.
 
@@ -111,6 +121,7 @@ july/
   tools/google_tools.py Gmail + Calendar
   tools/canvas_tools.py Canvas LMS
   tools/pc_tools.py     volume, brightness, media keys, lock, screenshots, screen vision, personality
+  clap.py               clap / "July" listener that opens her window
   interfaces/           web.py (HUD server), cli.py, telegram_bot.py, voice.py
   web/index.html        the HUD (orb, panels, voice, motion sensor)
 launch_july.pyw         desktop launcher (no console)

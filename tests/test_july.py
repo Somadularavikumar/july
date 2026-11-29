@@ -349,3 +349,59 @@ def test_battery_warning(monkeypatch):
         monkeypatch.setattr(psutil, "sensors_battery", lambda p=pct, pl=plugged: NS(percent=p, power_plugged=pl))
         s.battery_check()
     assert len(got) == 3 and "19%" in got[0] and "9%" in got[1] and "19%" in got[2]
+
+
+def _feed(listener, signal, t0=1000.0):
+    import numpy as np
+    from july.clap import BLOCK, RATE
+    for i in range(0, len(signal) - BLOCK + 1, BLOCK):
+        listener.feed(np.asarray(signal[i:i + BLOCK], dtype="float32"), t0 + i / RATE)
+
+
+def _sounds():
+    import numpy as np
+    from july.clap import RATE
+    rng = np.random.default_rng(1)
+    quiet = rng.normal(0, 0.005, RATE * 2)
+    clap = np.zeros(RATE // 2)
+    clap[:400] = rng.normal(0, 0.6, 400) * np.exp(-np.arange(400) / 60)       # sharp burst, dies in ~25 ms
+    t = np.arange(RATE) / RATE
+    speech = 0.4 * np.sin(2 * np.pi * 180 * t) * (0.6 + 0.4 * np.sin(2 * np.pi * 3 * t))  # loud, sustained
+    tap = np.zeros(RATE // 2)
+    k = np.arange(1600)
+    tap[:1600] = 0.3 * np.sin(2 * np.pi * 140 * k / RATE) * np.exp(-k / 250)      # low "thud" (desk knock)
+    return np, quiet, clap, speech, tap
+
+
+def test_single_clap_opens_july_but_not_speech_or_taps():
+    from july.clap import ClapListener
+    np, quiet, clap, speech, tap = _sounds()
+    hits = []
+    c = ClapListener(lambda: hits.append(1), claps=1)
+    _feed(c, np.concatenate([quiet, speech, quiet, tap, quiet]))
+    assert hits == []                     # talking and a desk knock don't open her
+    _feed(c, np.concatenate([quiet, clap, quiet]), t0=2000)
+    assert hits == [1]                    # one clap does
+    _feed(c, np.concatenate([clap, quiet]), t0=2001)
+    assert hits == [1]                    # cooldown: no double-open
+
+
+def test_double_clap_mode():
+    from july.clap import ClapListener, RATE
+    np, quiet, clap, speech, tap = _sounds()
+    hits = []
+    c = ClapListener(lambda: hits.append(1), claps=2)
+    _feed(c, np.concatenate([quiet, clap, quiet]))
+    assert hits == []                     # one clap isn't enough
+    _feed(c, np.concatenate([quiet, clap, quiet[:RATE // 4], clap, quiet]), t0=3000)
+    assert hits == [1]
+
+
+def test_clap_still_works_after_talking():
+    from july.clap import ClapListener, RATE
+    np, quiet, clap, speech, tap = _sounds()
+    hits = []
+    c = ClapListener(lambda: hits.append(1), claps=1)
+    talk = np.concatenate([speech] * 6)                       # 6 s of loud talking
+    _feed(c, np.concatenate([quiet, clap * 0.15, quiet, talk, quiet[:RATE // 2], clap * 0.15, quiet]))
+    assert hits == [1, 1] or len(hits) == 2
