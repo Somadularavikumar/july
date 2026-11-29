@@ -1,0 +1,9 @@
+{
+  "name": "July",
+  "short_name": "July",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#02070f",
+  "theme_color": "#02070f",
+  "icons": [{"src": "/static/july.png", "sizes": "256x256", "type": "image/png"}]
+}

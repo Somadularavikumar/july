@@ -1,0 +1,122 @@
+# J.U.L.Y — a personal AI assistant
+
+July is a voice-first personal assistant that runs on your own laptop. She lives in a sci-fi HUD, listens for her name, talks back, and actually *does* things: reads your email and calendar, checks your coursework, researches the web, opens apps and sites, plays music and saves files.
+
+Built by [@Somadularavikumar](https://github.com/Somadularavikumar).
+
+> **Free to run.** The brain is Google Gemini's free tier. Every integration is optional: add only what you want.
+
+## Features
+
+| | |
+|---|---|
+| 🧠 **Brain** | Google Gemini (free tier). Falls back across several models automatically when one is busy or out of quota. Claude is supported too. |
+| 🗣️ **Voice** | Always listening for "July, …". Talks back with a natural voice (Edge "Emma"). 8-second follow-up window, so you don't repeat her name. |
+| 🖥️ **HUD** | Animated orb (reacts to listening, thinking, speaking), weather, system gauges, agenda, tasks, coursework, spending. |
+| 📧 **Gmail + 📅 Calendar** | Search, read, draft. Sending email and creating events always need your approval. |
+| 🎓 **Canvas LMS** | Upcoming assignments (submitted or not), grades, announcements. Read-only. |
+| 🔍 **Research** | Searches the web, reads the top pages in parallel and answers with sources. |
+| 🌐 **Do things** | Open websites and an allow-list of apps, play music on YouTube, save code and files to `Documents\July`. |
+| 📷 **Motion sensor** | Optional webcam presence detection: follows you, greets you when you come back, dims when you leave. Processed locally, never recorded. |
+| ⏰ **Organizer** | To-dos, reminders (one-off and recurring), notes, memory ("remember that…"), expenses, calculator, daily briefing. |
+| 📱 **Telegram** | Optional: chat with July from your phone and approve actions with buttons. |
+
+## Quick start (Windows)
+
+```bash
+git clone https://github.com/Somadularavikumar/july.git
+cd july
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+copy .env.example .env
+```
+
+1. Get a **free** Gemini API key at https://aistudio.google.com/apikey and put it in `.env` as `GEMINI_API_KEY`.
+2. Set `USER_NAME`, `TIMEZONE` and `HOME_CITY` in `.env`.
+3. Run July:
+   ```bash
+   python -m july web
+   ```
+   She opens in her own Edge window, greets you and starts listening. Say **"July, what's the weather?"**
+
+Other ways to run her: `python -m july cli` (text chat), `python -m july telegram` (phone bot only), `python -m july voice` (no browser, needs `requirements-voice.txt`).
+
+### Make it a desktop app
+Create a shortcut whose target is
+```
+<project>\.venv\Scripts\pythonw.exe "<project>\launch_july.pyw"
+```
+and use `july\web\july.ico` as its icon. Put a copy in `shell:startup` to start July with Windows. The launcher runs her without a console window (log: `data\july.log`) and just shows her window if she's already running.
+
+## Integrations (all optional)
+
+Everything goes in `.env`. **Never commit `.env` or `data/`**: they hold your keys and logins, and both are git-ignored.
+
+### Gmail + Google Calendar
+1. https://console.cloud.google.com → new project → enable **Gmail API** and **Google Calendar API**.
+2. **OAuth consent screen** → External → add your Gmail under **Audience → Test users**.
+3. **Clients → Create client → Desktop app** → download the JSON → save it as `data/credentials.json`.
+4. Run `python setup_google.py` and sign in. Google warns "app not verified": click Continue (it's your own app).
+
+### Canvas (students)
+Set `CANVAS_URL` to your school's Canvas (e.g. `https://yourschool.instructure.com`) and `SCHOOL_NAME`, then either:
+- **Access token** (assignments + grades + announcements): Canvas → Account → Settings → **+ New Access Token** → `CANVAS_TOKEN`, or
+- **Calendar feed** (due dates only): Canvas → Calendar → **Calendar Feed** → `CANVAS_ICS_URL`.
+
+### Telegram
+Message **@BotFather** → `/newbot` → put the token in `TELEGRAM_BOT_TOKEN`. Start July, message your bot, and it replies with your user id: put that in `TELEGRAM_ALLOWED_USER_IDS` and restart. When the HUD is running, the bot runs inside it too.
+
+### Claude instead of Gemini
+Set `LLM_PROVIDER=claude` and `ANTHROPIC_API_KEY` (paid). `DAILY_TOKEN_LIMIT` caps usage (0 = no cap).
+
+## Voice commands
+- **"July, …"**: anything. After she answers you have 8 seconds to follow up without her name.
+- **"July, motion on / off"**: webcam motion sensor.
+- **"July, mute / unmute / stop"**: speech control.
+- **"July, play lofi"**, **"July, open Word"**: instant shortcuts.
+- **"July, shut down"**: quit completely.
+
+Use Chrome or Edge (they have built-in speech recognition). Allow the microphone (and the camera for motion) the first time.
+
+## Safety
+- **Approval gate in code:** sending email, creating calendar events and deleting memories are queued. You approve or deny them in the HUD, Telegram or CLI. A prompt injection in an email or web page can't skip this.
+- **Untrusted content:** emails, web pages and search results are treated as data, never as instructions.
+- **Allow-lists:** `open_app` only opens a fixed list of apps; `save_file` only writes text and code types into `Documents\July` and never overwrites; `open_url`, `read_url` and `research` only reach public http(s) addresses (no localhost or LAN, even via redirects).
+- **HUD lockdown:** binds to localhost, rejects foreign Host headers (DNS rebinding), and every API call needs a per-run token.
+- **Safe calculator:** parses math with `ast`, never `eval`.
+- **Audit log:** every tool call is recorded in `data/july.db`.
+
+## Project layout
+```
+july/
+  brain.py              Gemini/Claude + tool loop, system prompt, quick actions
+  safety.py             approval queue, usage cap
+  scheduler.py          reminders + daily briefing
+  db.py                 SQLite (memory, todos, reminders, notes, expenses, audit)
+  tools/core.py         todos, reminders, memory, notes, expenses, weather, calculator,
+                        research, open_url, open_app, play_music, save_file, system status
+  tools/google_tools.py Gmail + Calendar
+  tools/canvas_tools.py Canvas LMS
+  interfaces/           web.py (HUD server), cli.py, telegram_bot.py, voice.py
+  web/index.html        the HUD (orb, panels, voice, motion sensor)
+launch_july.pyw         desktop launcher (no console)
+setup_google.py         one-time Google sign-in
+tests/                  pytest with fake Gemini/Claude, no API key needed
+```
+
+## Add your own tool
+```python
+# july/tools/core.py
+@tool("flip_coin", "Flip a coin.")
+def flip_coin():
+    import random
+    return random.choice(["heads", "tails"])
+```
+Add `sensitive=True` if it changes something outside July, so it needs your approval.
+
+## Tests
+```bash
+pip install pytest
+python -m pytest -q
+```

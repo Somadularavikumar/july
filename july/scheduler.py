@@ -1,0 +1,53 @@
+"""Background thread: fires reminders and the daily briefing."""
+import threading
+import time
+import traceback
+from datetime import datetime
+
+import httpx
+
+from . import db
+from .config import Config
+from .tools.core import due_reminders
+
+
+def telegram_send(text, chat_id=None, reply_markup=None):
+    """Plain HTTPS call to the Telegram Bot API (works from any thread)."""
+    if not Config.TELEGRAM_BOT_TOKEN:
+        return
+    targets = [chat_id] if chat_id else Config.TELEGRAM_ALLOWED_USER_IDS
+    for t in targets:
+        payload = {"chat_id": t, "text": text[:4000]}
+        if reply_markup:
+            payload["reply_markup"] = reply_markup
+        try:
+            httpx.post(f"https://api.telegram.org/bot{Config.TELEGRAM_BOT_TOKEN}/sendMessage", json=payload, timeout=15)
+        except Exception as e:
+            print("telegram send failed:", e)
+
+
+class Scheduler(threading.Thread):
+    def __init__(self, notify, brain=None, interval=20):
+        """notify(text) delivers a message to you (print / speak / telegram)."""
+        super().__init__(daemon=True)
+        self.notify, self.brain, self.interval = notify, brain, interval
+
+    def tick(self, now=None):
+        now = now or datetime.now(Config.tz())
+        for r in due_reminders(now):
+            self.notify(f"⏰ Reminder: {r['text']}")
+        if self.brain and Config.BRIEFING_TIME:
+            today = now.date().isoformat()
+            hh, mm = map(int, Config.BRIEFING_TIME.split(":"))
+            if (now.hour, now.minute) >= (hh, mm) and db.kv_get("briefing_last") != today:
+                db.kv_set("briefing_last", today)
+                from .brain import BRIEFING_PROMPT
+                self.notify("☀️ Morning briefing\n" + self.brain.ask(BRIEFING_PROMPT, chat_id="briefing", save=False))
+
+    def run(self):
+        while True:
+            try:
+                self.tick()
+            except Exception:
+                traceback.print_exc()
+            time.sleep(self.interval)

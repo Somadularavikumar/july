@@ -1,0 +1,6 @@
+# Laptop voice mode (python -m july voice)
+SpeechRecognition>=3.10
+PyAudio>=0.2.14
+pyttsx3>=2.90
+# Optional: transcribe Telegram voice notes locally
+# faster-whisper>=1.0
