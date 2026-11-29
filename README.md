@@ -120,3 +120,6 @@ Add `sensitive=True` if it changes something outside July, so it needs your appr
 pip install pytest
 python -m pytest -q
 ```
+
+## License
+[MIT](LICENSE) © 2026 Somadularavikumar. Free to use, modify and share; please keep the copyright notice.
