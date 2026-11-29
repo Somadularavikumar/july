@@ -42,15 +42,26 @@ How you work:
 - School: {name} is a student{school}. For homework, due dates, assignments, grades or class announcements use the
   `canvas_*` tools. Point out anything due soon that isn't submitted.
 
+- Laptop: `set_volume`, `media_control` (pause/next song), `set_brightness`, `lock_pc`, `take_screenshot`.
+  `look_at_screen` when {name} says "look at my screen", "what's this error", "help me with this question/page".
+- Quiz mode: when asked to quiz/test {name}, ask ONE question at a time, wait for the answer, say right/wrong with a
+  one-line explanation, keep score, and end each turn with the next question. Use notes/Canvas/research for material.
+{personality}
 What you know about {name}:
 {memories}
 """
+
+
+def _style():
+    from .tools.pc_tools import personality
+    return personality()
 
 
 def system_prompt():
     now = datetime.now(Config.tz())
     return SYSTEM.format(name=Config.USER_NAME, now=now.strftime("%A %Y-%m-%d %H:%M"), tz=Config.TIMEZONE,
                          city=Config.HOME_CITY, school=f" at {Config.SCHOOL_NAME}" if Config.SCHOOL_NAME else "",
+                         personality=("- PERSONALITY (stay in this style): " + _style()) if _style() else "",
                          memories=memory_block() or "(nothing saved yet)")
 
 
@@ -107,6 +118,38 @@ def quick_action(text, chat_id, on_tool=None):
     m = re.fullmatch(r"(?:play|put on)\s+(?:me\s+)?(?:some\s+)?(.+?)(?:\s+on youtube)?", t)
     if m and m.group(1) not in ("it", "that", "this", "again") and not re.search(r"\bgames?\b", m.group(1)):
         return run("play_music", {"query": m.group(1)}, f"Playing {m.group(1)} on YouTube.")
+    m = re.fullmatch(r"(?:set |turn )?(?:the )?volume (?:to |at )?(\d{1,3})(?:\s*(?:%|percent))?", t)
+    if m:
+        return run("set_volume", {"level": int(m.group(1))}, f"Volume set to {min(100, int(m.group(1)))}%.")
+    m = re.fullmatch(r"(?:turn )?(?:the )?volume (up|down)|(?:turn it )(up|down)|(louder|quieter)", t)
+    if m:
+        up = (m.group(1) or m.group(2) or m.group(3)) in ("up", "louder")
+        return run("set_volume", {"change": 10 if up else -10}, "Volume up." if up else "Volume down.")
+    if t in ("mute", "unmute", "mute the sound", "mute volume"):
+        return run("set_volume", {"mute": True}, "Toggled mute.")
+    m = re.fullmatch(r"(pause|resume|play|stop)(?: the)?(?: music| song| video)?|(next|skip)(?: the)?(?: song| track)?|"
+                     r"(previous|last|go back)(?: song| track)?", t)
+    if m and t not in ("play", "stop"):
+        act = "next" if m.group(2) else "previous" if m.group(3) else "stop" if m.group(1) == "stop" else "play_pause"
+        return run("media_control", {"action": act}, {"next": "Next track.", "previous": "Previous track.",
+                                                      "stop": "Stopped.", "play_pause": "Done."}[act])
+    m = re.fullmatch(r"(?:set |turn )?(?:the )?brightness (?:to |at )?(\d{1,3})(?:\s*(?:%|percent))?", t)
+    if m:
+        return run("set_brightness", {"level": int(m.group(1))}, f"Brightness set to {min(100, int(m.group(1)))}%.")
+    m = re.fullmatch(r"(?:turn )?(?:the )?brightness (up|down)|(brighter|dimmer)", t)
+    if m:
+        up = (m.group(1) or m.group(2)) in ("up", "brighter")
+        return run("set_brightness", {"change": 20 if up else -20}, "Brighter." if up else "Dimmer.")
+    if re.fullmatch(r"lock (?:my |the )?(?:pc|computer|laptop|screen)", t):
+        return run("lock_pc", {}, "Locking your PC.")
+    if re.fullmatch(r"(?:take a |grab a )?screenshot|screen ?shot", t):
+        return run("take_screenshot", {}, "Screenshot saved to Pictures, Screenshots.")
+    m = re.fullmatch(r"(?:be|act|go) (?:more |a |an |my )?(sarcastic|funny|formal|calm|hype(?: coach)?|pirate|normal)"
+                     r"(?: mode)?|(normal|sarcastic|funny|formal|calm|hype|pirate) mode|talk like (?:a )?(.+)", t)
+    if m:
+        style = m.group(1) or m.group(2) or ("talk like " + m.group(3))
+        return run("set_personality", {"style": style}, "Back to normal." if "normal" in style else
+                   f"Okay, {style} mode on.")
     m = re.fullmatch(r"(?:open|launch|start|run)\s+(?:the\s+|my\s+|up\s+)?(.+?)(?:\s+app)?", t)
     if m and m.group(1).replace("microsoft ", "") in APPS:
         return run("open_app", {"app": m.group(1)}, f"Opening {m.group(1)}.")

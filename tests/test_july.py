@@ -283,7 +283,7 @@ def test_open_app_only_allowlisted(monkeypatch):
     monkeypatch.setattr(core.platform, "system", lambda: "Windows")
     assert "Opening" in core.open_app("Microsoft Word") and ran[-1][-1] == "winword"
     assert "Opening" in core.open_app("calculator") and ran[-1][-1] == "calc"
-    assert "can't open" in core.open_app("cmd /c del C:\*") and len(ran) == 2
+    assert "can't open" in core.open_app("cmd /c del C:/*") and len(ran) == 2
     assert "can't open" in core.open_app("powershell") and len(ran) == 2
 
 
@@ -311,3 +311,41 @@ def test_gemini_fake_claim_gets_corrected(monkeypatch):
                     [types.Part(text="Playing jazz.")]])
     assert GeminiBrain(g).ask("could you maybe get some jazz going", "c") == "Playing jazz."
     assert played == [{"query": "jazz"}]
+
+
+def test_pc_quick_actions(monkeypatch):
+    from july.brain import quick_action
+    got = []
+    for name in ("set_volume", "media_control", "set_brightness", "lock_pc", "take_screenshot"):
+        monkeypatch.setitem(REGISTRY[name], "fn", lambda _n=name, **a: got.append((_n, a)) or "ok")
+    assert quick_action("July, volume to 30", "p") == "Volume set to 30%."
+    assert quick_action("turn the volume up", "p") == "Volume up."
+    assert quick_action("next song", "p") == "Next track."
+    assert quick_action("pause the music", "p") == "Done."
+    assert quick_action("brightness 70 percent", "p") == "Brightness set to 70%."
+    assert quick_action("lock my pc", "p") == "Locking your PC."
+    assert quick_action("take a screenshot", "p").startswith("Screenshot saved")
+    assert quick_action("play", "p") is None
+    assert [g[0] for g in got] == ["set_volume", "set_volume", "media_control", "media_control", "set_brightness",
+                                   "lock_pc", "take_screenshot"]
+    assert got[0][1] == {"level": 30} and got[1][1] == {"change": 10} and got[2][1] == {"action": "next"}
+
+
+def test_personality_goes_into_prompt():
+    from july.brain import quick_action, system_prompt
+    assert "sarcastic mode on" in quick_action("be sarcastic", "p")
+    assert "sarcastic" in system_prompt()
+    assert quick_action("talk like a cowboy", "p")
+    assert "cowboy" in system_prompt()
+    quick_action("normal mode", "p")
+    assert "PERSONALITY" not in system_prompt()
+
+
+def test_battery_warning(monkeypatch):
+    import psutil
+    got = []
+    s = Scheduler(got.append)
+    for pct, plugged in [(50, False), (19, False), (18, False), (9, False), (8, True), (19, False)]:
+        monkeypatch.setattr(psutil, "sensors_battery", lambda p=pct, pl=plugged: NS(percent=p, power_plugged=pl))
+        s.battery_check()
+    assert len(got) == 3 and "19%" in got[0] and "9%" in got[1] and "19%" in got[2]

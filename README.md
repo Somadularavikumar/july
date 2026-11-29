@@ -18,6 +18,13 @@ Built by [@Somadularavikumar](https://github.com/Somadularavikumar).
 | 🔍 **Research** | Searches the web, reads the top pages in parallel and answers with sources. |
 | 🌐 **Do things** | Open websites and an allow-list of apps, play music on YouTube, save code and files to `Documents\July`. |
 | 📷 **Motion sensor** | Optional webcam presence detection: follows you, greets you when you come back, dims when you leave. Processed locally, never recorded. |
+| ✋ **Hand gestures** | Webcam hand tracking (MediaPipe, in the browser): open palm to talk, thumbs up/down to approve/deny, fist to stop, swipe to dismiss, ✌ for a screenshot. The orb follows your hand. |
+| 🧑 **Face lock** | Learns your face (face-api, in the browser). Greets you by name and hides the HUD if someone else sits down. |
+| 👁️ **Screen vision** | "July, what's on my screen?" / "explain this error": takes a screenshot (hiding her own window) and answers with Gemini vision. |
+| 💻 **Laptop control** | Volume, mute, brightness, play/pause/next track, lock PC, screenshots, low-battery warnings. |
+| 📚 **Study mode** | Pomodoro timer on the orb with lofi music and breaks. "Quiz me on…" asks one question at a time and keeps score. |
+| 🎭 **Personalities** | "Be sarcastic", "hype coach", "formal", "talk like a pirate"… |
+| 🎵 **Visualizer & clap** | The orb dances to music; double-clap to wake her. |
 | ⏰ **Organizer** | To-dos, reminders (one-off and recurring), notes, memory ("remember that…"), expenses, calculator, daily briefing. |
 | 📱 **Telegram** | Optional: chat with July from your phone and approve actions with buttons. |
 
@@ -75,6 +82,11 @@ Set `LLM_PROVIDER=claude` and `ANTHROPIC_API_KEY` (paid). `DAILY_TOKEN_LIMIT` ca
 - **"July, motion on / off"**: webcam motion sensor.
 - **"July, mute / unmute / stop"**: speech control.
 - **"July, play lofi"**, **"July, open Word"**: instant shortcuts.
+- **"July, gestures on"**, **"learn my face"**, **"face lock on"**: camera features.
+- **"July, what's on my screen?"**: screen vision.
+- **"July, volume 30"**, **"next song"**, **"brightness up"**, **"lock my PC"**, **"take a screenshot"**: laptop control.
+- **"July, study mode 25 minutes"**, **"stop studying"**, **"quiz me on networking"**: study tools.
+- **"July, be sarcastic"** / **"normal mode"**: personality. **"visualizer on"**, **"clap off"**.
 - **"July, shut down"**: quit completely.
 
 Use Chrome or Edge (they have built-in speech recognition). Allow the microphone (and the camera for motion) the first time.
@@ -98,6 +110,7 @@ july/
                         research, open_url, open_app, play_music, save_file, system status
   tools/google_tools.py Gmail + Calendar
   tools/canvas_tools.py Canvas LMS
+  tools/pc_tools.py     volume, brightness, media keys, lock, screenshots, screen vision, personality
   interfaces/           web.py (HUD server), cli.py, telegram_bot.py, voice.py
   web/index.html        the HUD (orb, panels, voice, motion sensor)
 launch_july.pyw         desktop launcher (no console)

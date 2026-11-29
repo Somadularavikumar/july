@@ -215,6 +215,18 @@ body.away .awaytag{display:grid;animation:flick 2s infinite}
 .boot .prog div{height:100%;width:0;background:linear-gradient(90deg,var(--c),var(--m));box-shadow:0 0 12px var(--c);animation:prog 2.2s ease-in-out forwards}
 @keyframes prog{to{width:100%}}
 
+.ghint{position:absolute;top:14%;left:50%;transform:translateX(-50%);font-family:var(--hud);font-size:22px;letter-spacing:.3em;
+  color:var(--m);text-shadow:0 0 22px var(--m);pointer-events:none;animation:ghint 1.4s ease-out forwards;z-index:5;white-space:nowrap}
+@keyframes ghint{from{opacity:0;transform:translate(-50%,10px) scale(.8)}20%{opacity:1;transform:translate(-50%,0) scale(1.05)}to{opacity:0;transform:translate(-50%,-20px)}}
+.studybox{position:absolute;top:6px;left:50%;transform:translateX(-50%);text-align:center;font-family:var(--hud);display:none;z-index:4}
+.studybox.on{display:block}
+.studybox .tm{font-size:44px;color:var(--c);text-shadow:0 0 18px var(--c);letter-spacing:.08em}
+.studybox .lb{font-size:10px;letter-spacing:.4em;color:var(--m)}
+body.locked .app{filter:blur(22px) brightness(.35)}
+.lockscreen{position:fixed;inset:0;z-index:95;display:none;place-items:center;text-align:center;font-family:var(--hud);
+  font-size:clamp(28px,5vw,60px);letter-spacing:.4em;color:var(--bad);text-shadow:0 0 30px var(--bad);background:rgba(10,0,6,.5)}
+.lockscreen small{display:block;font-size:12px;letter-spacing:.3em;color:var(--txt);margin-top:16px}
+body.locked .lockscreen{display:grid}
 .grid>*{min-width:0}
 @media (max-width:1100px){
   html,body{overflow-x:hidden;overflow-y:auto}.app{height:auto}
@@ -391,6 +403,7 @@ tick(); buildCal(); setInterval(tick, 1000);
 
 /* ---------------- orb (particle sphere + HUD rings) ---------------- */
 const orb = { state: "idle", level: 0, target: 0, gx: 0, gy: 0, tgx: 0, tgy: 0, waves: [], warp: 0 };
+var FEAT = {gestures: false, faceLock: false, clap: true, viz: false, vizUntil: 0, hand: null};
 const motion = { on: false, level: 0, present: false, cx: 0.5, cy: 0.5, lastSeen: 0, awaySince: 0, stream: null };
 let FREQ = null;  // live mic spectrum (set by the mic meter)
 const COLORS = { idle:[0,229,255], listening:[61,255,168], thinking:[190,90,255], speaking:[255,60,220] };
@@ -441,7 +454,8 @@ addEventListener("mousemove", e => { if (!motion.on){ orb.tgx = (e.clientX / inn
     orb.gx += (orb.tgx - orb.gx) * 0.05; orb.gy += (orb.tgy - orb.gy) * 0.05;
     if (orb.state === "speaking") orb.target = 0.3 + Math.abs(Math.sin(t*9))*0.4*Math.random();
     else if (orb.state === "thinking") orb.target = 0.2 + Math.sin(t*3)*0.1;
-    else if (orb.state === "idle") orb.target = 0.05 + (motion.on ? motion.level*3 : 0);
+    else if (orb.state === "idle") orb.target = (FEAT.viz && FREQ) ? Math.min(0.95, FREQ.reduce((a, b) => a + b, 0) / FREQ.length / 128 * 2.4)
+                                               : 0.05 + (motion.on ? motion.level*3 : 0);
     orb.warp = orb.state === "thinking" ? 1 : orb.state === "speaking" ? 0.5 : 0;
     const goal = COLORS[orb.state]; for (let k = 0; k < 3; k++) col[k] += (goal[k] - col[k]) * 0.06;
     const c = col.map(Math.round).join(","), m = "255,43,214";
@@ -489,7 +503,7 @@ addEventListener("mousemove", e => { if (!motion.on){ orb.tgx = (e.clientX / inn
     const bars = 120;
     for (let k = 0; k < bars; k++){
       let v;
-      if (orb.state === "listening" && FREQ) v = FREQ[Math.floor((k < bars/2 ? k : bars - k) / (bars/2) * FREQ.length * 0.7)] / 255;
+      if ((orb.state === "listening" || (FEAT.viz && orb.state === "idle")) && FREQ) v = FREQ[Math.floor((k < bars/2 ? k : bars - k) / (bars/2) * FREQ.length * 0.7)] / 255;
       else v = amp * (0.4 + 0.6*Math.abs(Math.sin(k*0.37 + t*6))) * (orb.state === "idle" ? 0.4 : 1);
       const a = k / bars * 6.283 - 1.5708, r0 = R*1.2, r1 = r0 + 4 + v*R*0.55;
       ctx.strokeStyle = k % 2 ? `rgba(${c},${0.35 + v})` : `rgba(${m},${0.25 + v})`; ctx.lineWidth = 2;
@@ -592,6 +606,7 @@ const GREET_AFTER = 60 * 1000;      // say "welcome back" if you were away at le
   const small = document.createElement("canvas"); small.width = 80; small.height = 60;
   const sctx = small.getContext("2d", {willReadFrequently: true});
   const video = document.createElement("video"); video.muted = true; video.playsInline = true;
+  motion.video = video;
   let prev = null, timer = null, scan = 0;
   const ago = ms => ms < 5000 ? "NOW" : ms < 60000 ? Math.round(ms/1000) + "s AGO" : Math.round(ms/60000) + "m AGO";
 
@@ -680,6 +695,241 @@ const GREET_AFTER = 60 * 1000;      // say "welcome back" if you were away at le
   if (localStorage.getItem("july.motion")) setTimeout(start, 2600);   // re-arm after the boot screen
 })();
 
+/* ================= EXTRA FEATURES: gestures, face lock, clap, study mode, visualizer ================= */
+FEAT.clap = localStorage.getItem("july.clap") !== "0";
+const MP = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+const FACE_URL = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15";
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function sayLine(line){ addMsg("j", esc(line)); if (voiceOn && !busy) return speak(line); return Promise.resolve(); }
+function hint(text){
+  const h = document.createElement("div"); h.className = "ghint"; h.textContent = text;
+  $(".core").appendChild(h); setTimeout(() => h.remove(), 1400);
+}
+function chip(id, on, label){ const c = $("#" + id); if (!c) return; c.classList.toggle("on", on); c.querySelector("b").textContent = label; }
+async function ensureCamera(){
+  if (!motion.on){ motion.start(); for (let i = 0; i < 60 && !motion.on; i++) await sleep(150); }
+  for (let i = 0; i < 40 && motion.on && motion.video.readyState < 2; i++) await sleep(100);
+  return motion.on ? motion.video : null;
+}
+
+/* ---------- ✋ hand gestures (MediaPipe, runs in the browser) ---------- */
+let gr = null, gTimer = null, gName = "", gSince = 0, gFired = 0, palm = [];
+async function gesturesOn(){
+  const v = await ensureCamera(); if (!v){ addMsg("sys", "GESTURES NEED THE CAMERA"); return false; }
+  if (!gr){
+    addMsg("sys", "LOADING HAND TRACKING…");
+    try {
+      const vis = await import(MP + "/vision_bundle.mjs");
+      const fs = await vis.FilesetResolver.forVisionTasks(MP + "/wasm");
+      const model = "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task";
+      try { gr = await vis.GestureRecognizer.createFromOptions(fs, {baseOptions: {modelAssetPath: model, delegate: "GPU"}, runningMode: "VIDEO", numHands: 1}); }
+      catch (e){ gr = await vis.GestureRecognizer.createFromOptions(fs, {baseOptions: {modelAssetPath: model, delegate: "CPU"}, runningMode: "VIDEO", numHands: 1}); }
+    } catch (e){ dbg("gesture load failed: " + e.message); addMsg("sys", "COULDN'T LOAD HAND TRACKING (NEEDS INTERNET)"); return false; }
+  }
+  clearInterval(gTimer); gTimer = setInterval(gestureTick, 110);
+  FEAT.gestures = true; localStorage.setItem("july.gestures", "1"); chip("gestChip", true, "ON");
+  return true;
+}
+function gesturesOff(){ clearInterval(gTimer); gTimer = null; FEAT.gestures = false; localStorage.removeItem("july.gestures"); chip("gestChip", false, "OFF"); }
+function gestureTick(){
+  const v = motion.video;
+  if (!gr || !motion.on || !v || v.readyState < 2 || document.body.classList.contains("locked")) return;
+  let r; try { r = gr.recognizeForVideo(v, performance.now()); } catch (e){ return; }
+  const g = r.gestures && r.gestures[0] && r.gestures[0][0], lm = r.landmarks && r.landmarks[0], now = Date.now();
+  if (!g || !lm){ gName = ""; palm = []; FEAT.hand = null; return; }
+  const x = 1 - lm[9].x, y = lm[9].y;                     // palm centre, mirrored
+  FEAT.hand = {x, y, t: now}; orb.tgx = (x - 0.5) * 2.4; orb.tgy = (y - 0.5) * 2.4;   // orb follows your hand
+  const name = g.score > 0.55 ? g.categoryName : "None";
+  if (name !== gName){ gName = name; gSince = now; }
+  if (name === "Open_Palm"){                              // swipe = open palm moving fast sideways
+    palm.push([now, x]); palm = palm.filter(p => now - p[0] < 500);
+    if (palm.length > 2 && Math.abs(palm[palm.length - 1][1] - palm[0][1]) > 0.3 && now - gFired > 1500){
+      gFired = now; palm = []; return gestureAction("Swipe");
+    }
+  } else palm = [];
+  if (name !== "None" && now - gSince > 700 && now - gFired > 2200){ gFired = now; gestureAction(name); }
+}
+function gestureAction(name){
+  const approving = $("#overlay").classList.contains("show");
+  dbg("gesture: " + name);
+  if (name === "Thumb_Up" && approving){ hint("👍 APPROVED"); return decide(true); }
+  if (name === "Thumb_Down" && approving){ hint("👎 DENIED"); return decide(false); }
+  if (name === "Swipe"){ hint("👋 DISMISSED"); speechSynthesis.cancel(); setState("idle"); $("#toasts").innerHTML = ""; return; }
+  if (name === "Closed_Fist"){ hint("✊ STOP"); speechSynthesis.cancel(); setState("idle"); return; }
+  if (name === "Open_Palm" && !busy && orb.state !== "speaking"){ hint("✋ LISTENING"); armed = true; speak("Yes?"); return; }
+  if (name === "Victory"){ hint("✌ SCREENSHOT"); return send("take a screenshot"); }
+  if (name === "ILoveYou"){ hint("🤟"); return sayLine("Love you too, " + NAME + "."); }
+  if (name === "Pointing_Up"){ hint("☝ VOLUME UP"); return send("volume up"); }
+}
+
+/* ---------- 🧑 face recognition + privacy lock (face-api, runs in the browser) ---------- */
+let faceapi = null, faceTimer = null, strangerSince = 0, ownerSeen = 0;
+const myFace = () => JSON.parse(localStorage.getItem("july.face") || "null");
+async function loadFace(){
+  if (faceapi) return true;
+  addMsg("sys", "LOADING FACE RECOGNITION…");
+  try {
+    faceapi = await import(FACE_URL + "/dist/face-api.esm.js");
+    const m = FACE_URL + "/model";
+    await faceapi.nets.tinyFaceDetector.loadFromUri(m);
+    await faceapi.nets.faceLandmark68Net.loadFromUri(m);
+    await faceapi.nets.faceRecognitionNet.loadFromUri(m);
+    return true;
+  } catch (e){ dbg("face load failed: " + e.message); faceapi = null; addMsg("sys", "COULDN'T LOAD FACE RECOGNITION (NEEDS INTERNET)"); return false; }
+}
+async function faces(){
+  return faceapi.detectAllFaces(motion.video, new faceapi.TinyFaceDetectorOptions({inputSize: 320, scoreThreshold: 0.5}))
+    .withFaceLandmarks().withFaceDescriptors();
+}
+function faceDist(desc){
+  const mine = myFace(); if (!mine) return 9;
+  return Math.min(...mine.map(m => faceapi.euclideanDistance(m, Array.from(desc))));
+}
+async function learnFace(){
+  if (!await ensureCamera() || !await loadFace()) return;
+  await sayLine("Look at the camera, " + NAME + ". Hold still for a few seconds.");
+  const samples = [];
+  for (let i = 0; i < 25 && samples.length < 6; i++){
+    const d = await faces();
+    if (d.length === 1) { samples.push(Array.from(d[0].descriptor)); hint("📸 " + samples.length + "/6"); }
+    await sleep(350);
+  }
+  if (samples.length < 3) return sayLine("I couldn't see your face clearly. Try again with more light.");
+  localStorage.setItem("july.face", JSON.stringify(samples));
+  sayLine("Got it. I'll recognize you now, " + NAME + ". Say face lock on if you want me to hide everything from strangers.");
+}
+async function faceLockOn(){
+  if (!myFace()) return sayLine("I don't know your face yet. Say: July, learn my face.");
+  if (!await ensureCamera() || !await loadFace()) return;
+  clearInterval(faceTimer); faceTimer = setInterval(faceTick, 1500);
+  FEAT.faceLock = true; localStorage.setItem("july.facelock", "1"); chip("faceChip", true, "ON");
+}
+function faceLockOff(){ clearInterval(faceTimer); faceTimer = null; FEAT.faceLock = false; localStorage.removeItem("july.facelock"); chip("faceChip", false, "OFF"); unlockScreen(true); }
+async function faceTick(){
+  if (!motion.on || motion.video.readyState < 2) return;
+  let d; try { d = await faces(); } catch (e){ return; }
+  const now = Date.now(), dist = d.map(f => faceDist(f.descriptor));
+  const owner = dist.some(x => x < 0.5), stranger = dist.some(x => x > 0.58);
+  if (owner){
+    if (document.body.classList.contains("locked")) unlockScreen();
+    else if (ownerSeen && now - ownerSeen > 5 * 60 * 1000) sayLine("Welcome back, " + NAME + ". Face verified.");
+    ownerSeen = now; strangerSince = 0;
+  } else if (stranger){
+    strangerSince = strangerSince || now;
+    if (now - strangerSince > 4000 && !document.body.classList.contains("locked")) lockScreen();
+  } else strangerSince = 0;
+}
+function lockScreen(){
+  document.body.classList.add("locked"); stopRec(); wakeOn = false; speechSynthesis.cancel();
+  dbg("face lock: unknown face, locked");
+  const u = new SpeechSynthesisUtterance("Sorry, I only work for " + NAME + "."); if (voicePick) u.voice = voicePick; speechSynthesis.speak(u);
+}
+function unlockScreen(silent){
+  if (!document.body.classList.contains("locked")) return;
+  document.body.classList.remove("locked"); wakeOn = !!SR; orb.pulse(3);
+  if (!silent) sayLine("Welcome back, " + NAME + ". Unlocked.");
+}
+
+/* ---------- 👏 clap to wake (microphone) ---------- */
+let clapEnv = 0.02, clapLast = 0, clapPrev = 0;
+const TD = new Uint8Array(256);
+function clapCheck(){
+  if (!FEAT.clap || !analyser || busy || speechSynthesis.speaking || orb.state === "speaking" || FEAT.viz) return;
+  analyser.getByteTimeDomainData(TD);
+  let peak = 0; for (const v of TD) peak = Math.max(peak, Math.abs(v - 128) / 128);
+  const now = Date.now();
+  if (peak > 0.5 && peak > clapEnv * 5 && now - clapLast > 120){
+    if (now - clapLast > 200 && now - clapLast < 900 && clapPrev !== clapLast){
+      clapPrev = now; hint("👏 YES?"); armed = true; speak("Yes, " + NAME + "?");
+    }
+    clapLast = now;
+  }
+  clapEnv = clapEnv * 0.97 + peak * 0.03;
+}
+setInterval(clapCheck, 16);
+
+/* ---------- 🎵 music visualizer (the orb dances to what the mic hears) ---------- */
+function vizOn(minutes = 15){ FEAT.viz = true; FEAT.vizUntil = Date.now() + minutes * 60000; meter(); }
+function vizOff(){ FEAT.viz = false; }
+setInterval(() => { if (FEAT.viz && Date.now() > FEAT.vizUntil) vizOff(); }, 5000);
+
+/* ---------- 📚 study mode (pomodoro) ---------- */
+let study = null;
+function fmtMMSS(ms){ const s = Math.max(0, Math.round(ms / 1000)); return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); }
+function studyStart(mins = 25){
+  studyStop(true);
+  study = {focus: mins, phase: "focus", end: Date.now() + mins * 60000, round: 1};
+  $("#studybox").classList.add("on");
+  sayLine(`Study mode on. ${mins} minutes of focus. Let's go, ${NAME}!`);
+  api("/api/chat", {text: "play lofi study music"}).catch(() => {}); vizOn(mins + 5);
+  study.timer = setInterval(studyTick, 500); studyTick();
+}
+function studyTick(){
+  if (!study) return;
+  const left = study.end - Date.now();
+  $("#studyTime").textContent = fmtMMSS(left);
+  $("#studyLabel").textContent = study.phase === "focus" ? `FOCUS · ROUND ${study.round}` : "BREAK";
+  if (left > 0) return;
+  if (study.phase === "focus"){
+    const brk = study.round % 4 === 0 ? 15 : 5;
+    study.phase = "break"; study.end = Date.now() + brk * 60000; orb.pulse(4);
+    api("/api/chat", {text: "pause the music"}).catch(() => {});
+    sayLine(`Time's up! Great work. Take a ${brk} minute break.`);
+  } else {
+    study.phase = "focus"; study.round++; study.end = Date.now() + study.focus * 60000; orb.pulse(4);
+    api("/api/chat", {text: "resume the music"}).catch(() => {});
+    sayLine(`Break's over. Round ${study.round}, back to work!`);
+  }
+}
+function studyStop(silent){
+  if (!study) return;
+  clearInterval(study.timer); const rounds = study.round; study = null;
+  $("#studybox").classList.remove("on");
+  if (!silent) sayLine(`Study mode off. You did ${rounds} round${rounds > 1 ? "s" : ""}. Nice job, ${NAME}.`);
+}
+
+/* ---------- voice / typed commands for all of the above ---------- */
+function featureCommand(t){
+  const on = !/\b(off|stop|disable|end|deactivate)\b/.test(t);
+  if (/\b(gestures?|hand tracking|hand control)\b/.test(t) && t.split(" ").length <= 5){
+    if (on) gesturesOn().then(ok => ok && sayLine("Hand gestures on. Open palm to talk, thumbs up to approve, fist to stop."));
+    else { gesturesOff(); sayLine("Hand gestures off."); }
+    return true;
+  }
+  if (/^(learn|remember|scan|register|save) my face$/.test(t)){ learnFace(); return true; }
+  if (/^forget my face$/.test(t)){ localStorage.removeItem("july.face"); faceLockOff(); sayLine("Forgot your face."); return true; }
+  if (/^face (lock|id|recognition|security)( on| off)?$/.test(t)){
+    if (on) faceLockOn().then(() => FEAT.faceLock && sayLine("Face lock on. I'll hide everything if someone else sits here."));
+    else { faceLockOff(); sayLine("Face lock off."); }
+    return true;
+  }
+  if (/^clap(ping)?( to wake)?( detection)? (on|off)$/.test(t)){
+    FEAT.clap = on; localStorage.setItem("july.clap", on ? "1" : "0");
+    sayLine(on ? "Clap twice and I'll answer." : "Clap detection off."); return true;
+  }
+  if (/^(music )?(visuali[sz]er|dance mode|dance)( mode)?( on| off)?$/.test(t)){
+    on ? vizOn(30) : vizOff(); sayLine(on ? "Visualizer on. Play something!" : "Visualizer off."); return true;
+  }
+  let m = t.match(/^(?:start )?(?:study|focus|pomodoro)(?: mode)?(?: for)?(?: (\d{1,3}))?(?: min(?:ute)?s?)?$/);
+  if (m && on){ studyStart(Math.max(1, Math.min(180, +(m[1] || 25)))); return true; }
+  if (/^(stop|end|quit|exit|cancel) (study(ing)?|focus|pomodoro)( mode)?$|^(study|focus) mode off$/.test(t)){ study ? studyStop() : sayLine("Study mode isn't on."); return true; }
+  if (/^(how much )?time left$/.test(t) && study){ sayLine(`${fmtMMSS(study.end - Date.now())} left in this ${study.phase}.`); return true; }
+  return false;
+}
+
+/* ---------- top-bar chips + restore after restart ---------- */
+document.querySelector(".chips").insertAdjacentHTML("beforeend",
+  '<div class="chip motion" id="gestChip" title="Hand gestures">GESTURES <b>OFF</b></div>' +
+  '<div class="chip motion" id="faceChip" title="Face lock">FACE LOCK <b>OFF</b></div>');
+$("#gestChip").onclick = () => FEAT.gestures ? gesturesOff() : gesturesOn();
+$("#faceChip").onclick = () => FEAT.faceLock ? faceLockOff() : faceLockOn();
+$(".core").insertAdjacentHTML("beforeend", '<div class="studybox" id="studybox"><div class="lb" id="studyLabel">FOCUS</div><div class="tm" id="studyTime">25:00</div></div>');
+document.body.insertAdjacentHTML("beforeend", '<div class="lockscreen"><div>🔒<br>LOCKED<br><small>UNKNOWN USER · ONLY ' + esc(NAME.toUpperCase()) + ' CAN UNLOCK</small></div></div>');
+setTimeout(() => {
+  if (localStorage.getItem("july.gestures")) gesturesOn();
+  if (localStorage.getItem("july.facelock")) faceLockOn();
+}, 3500);
+
 /* ---------------- boot screen + panel effects ---------------- */
 document.querySelectorAll(".panel").forEach(p => p.insertAdjacentHTML("afterbegin", '<div class="sweep"></div><div class="edge"></div>'));
 $("#bootHello").textContent = `WELCOME BACK, ${NAME.toUpperCase()}`;
@@ -717,12 +967,13 @@ function addMsg(kind, html, tools){
   log.appendChild(d); log.scrollTop = log.scrollHeight;
 }
 addMsg("j", `Good ${new Date().getHours() < 12 ? "morning" : new Date().getHours() < 18 ? "afternoon" : "evening"}, ${esc(NAME)}. All systems online.`);
-let busy = false, voiceOn = localStorage.getItem("july.mute") !== "1", followUntil = 0;
+let busy = false, voiceOn = localStorage.getItem("july.mute") !== "1", followUntil = 0, followMs = 8000;
 // quick commands July handles herself, without asking the AI
 function localCommand(text){
-  const t = text.toLowerCase().replace(/[^a-z ]/g, " ").replace(/\s+/g, " ").trim(), words = t.split(" ").length;
+  const t = text.toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim(), words = t.split(" ").length;
   const say = line => { addMsg("j", esc(line)); if (voiceOn) speak(line); };
-  if (words <= 6 && /\b(motion|camera|sensor|tracking)\b/.test(t)){
+  if (featureCommand(t)) return true;
+  if (words <= 6 && !/^open /.test(t) && !/hand/.test(t) && /\b(motion|camera|sensor|tracking)\b/.test(t)){
     if (/\b(off|stop|disable|deactivate|disarm|close)\b/.test(t)){ motion.stop(); say("Motion sensor off."); }
     else { motion.start(); say("Motion sensor on. I can see you now, " + NAME + "."); }
     return true;
@@ -740,15 +991,17 @@ function localCommand(text){
   return false;
 }
 async function send(text, voice = false){
-  text = text.trim(); if (!text || busy) return;
+  text = text.trim(); if (!text || busy || document.body.classList.contains("locked")) return;
   if (localCommand(text)){ addMsg("you", esc(text)); return; }
   busy = true; addMsg("you", esc(text)); setState("thinking"); $("#interim").textContent = "";
   try {
     const r = await api("/api/chat", {text, voice});
+    followMs = /\?\s*$/.test((r.reply || "").trim()) ? 20000 : 8000;   // she asked something: give time to answer
+    if ((r.tools || []).includes("play_music")) vizOn(15);
     addMsg("j", md(r.reply), r.tools);
     if (voiceOn) await speak(r.reply); else setState("idle");
     (r.pending || []).forEach(queueApproval);
-    if (!voiceOn) followUntil = Date.now() + 8000;
+    if (!voiceOn) followUntil = Date.now() + followMs;
     refresh();
   } catch (e){ addMsg("sys", "CONNECTION ERROR — IS JULY RUNNING?"); setState("idle"); }
   busy = false;
@@ -793,7 +1046,7 @@ function speak(text){
     stopRec();
     u.onstart = () => setState("speaking");
     u.addEventListener("error", e => dbg("voice error: " + e.error));
-    u.onend = u.onerror = () => { setState("idle"); followUntil = Date.now() + 8000; res(); if (wakeOn) startRec(); };
+    u.onend = u.onerror = () => { setState("idle"); followUntil = Date.now() + followMs; res(); if (wakeOn) startRec(); };
     speechSynthesis.cancel(); speechSynthesis.speak(u);
   });
 }

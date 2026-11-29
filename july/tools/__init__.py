@@ -54,5 +54,5 @@ def run_now(name, args, chat_id="local", approved=None):
 
 def load_all():
     # importing registers the tools
-    from . import canvas_tools, core, google_tools  # noqa: F401
+    from . import canvas_tools, core, google_tools, pc_tools  # noqa: F401
     return REGISTRY

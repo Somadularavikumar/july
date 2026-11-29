@@ -36,6 +36,7 @@ class Scheduler(threading.Thread):
         now = now or datetime.now(Config.tz())
         for r in due_reminders(now):
             self.notify(f"⏰ Reminder: {r['text']}")
+        self.battery_check()
         if self.brain and Config.BRIEFING_TIME:
             today = now.date().isoformat()
             hh, mm = map(int, Config.BRIEFING_TIME.split(":"))
@@ -43,6 +44,23 @@ class Scheduler(threading.Thread):
                 db.kv_set("briefing_last", today)
                 from .brain import BRIEFING_PROMPT
                 self.notify("☀️ Morning briefing\n" + self.brain.ask(BRIEFING_PROMPT, chat_id="briefing", save=False))
+
+    def battery_check(self):
+        """Warn once when the battery drops to 20% and again at 10% (unplugged only)."""
+        try:
+            import psutil
+            b = psutil.sensors_battery()
+        except Exception:
+            b = None
+        if not b or b.power_plugged:
+            db.kv_set("battery_warned", 100)
+            return
+        warned = int(db.kv_get("battery_warned", 100))
+        for level in (10, 20):
+            if b.percent <= level < warned:
+                db.kv_set("battery_warned", level)
+                self.notify(f"🔋 Battery at {int(b.percent)}%. Plug in your charger soon.")
+                return
 
     def run(self):
         while True:
