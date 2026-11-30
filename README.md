@@ -27,6 +27,7 @@ Built by [@Somadularavikumar](https://github.com/Somadularavikumar).
 | 🎵 **Visualizer & clap** | The galaxy dances to music; double-clap to wake her. |
 | 👏 **Open with a clap or her name** | With her window closed, one clap or saying "July" opens her (offline speech recognition, nothing leaves the laptop). |
 | ⏰ **Organizer** | To-dos, reminders (one-off and recurring), notes, memory ("remember that…"), expenses, calculator, daily briefing. |
+| 🍽 **Calorie tracker** | "I had two eggs and toast" → July estimates calories + protein/carbs/fat and logs them. "Scan my food" takes a camera photo and estimates it (Gemini). Daily goal, weekly summary, dashboard panel. |
 | 📱 **Telegram** | Optional: chat with July from your phone and approve actions with buttons. |
 
 ## Quick start (Windows)

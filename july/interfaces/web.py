@@ -7,6 +7,8 @@ Security:
 - To open it from your phone on the LAN set WEB_HOST=0.0.0.0 AND WEB_TOKEN=<long secret>,
   then visit http://<pc-ip>:8765/?key=<secret>.
 """
+import base64
+import binascii
 import hmac
 import ipaddress
 import secrets
@@ -19,7 +21,7 @@ from flask import Flask, abort, jsonify, request, send_from_directory
 from .. import brain as brain_mod, db, safety
 from ..config import Config
 from ..scheduler import Scheduler, telegram_send
-from ..tools import core
+from ..tools import core, food_tools
 
 STATIC = Path(__file__).resolve().parent.parent / "web"
 SESSION_TOKEN = secrets.token_urlsafe(32)
@@ -109,6 +111,28 @@ def _spending():
     return {"total": round(sum(r["s"] for r in rows), 2), "top": [[r["category"], round(r["s"], 2)] for r in rows[:4]]}
 
 
+def _calories():
+    t = food_tools.today_data()
+    return {k: t[k] for k in ("goal", "calories", "protein", "carbs", "fat", "left")} | {"count": len(t["meals"])}
+
+
+@app.post("/api/food_scan")
+def food_scan():
+    """The browser sends one camera frame (base64 JPEG); Gemini estimates the food and July logs it."""
+    data = request.get_json(force=True) or {}
+    raw = (data.get("image") or "").split(",")[-1]
+    try:
+        jpeg = base64.b64decode(raw, validate=True)
+    except (ValueError, binascii.Error):
+        return jsonify({"reply": "That photo didn't come through."}), 400
+    if not jpeg or len(jpeg) > 4_000_000:
+        return jsonify({"reply": "That photo didn't come through."}), 400
+    reply = food_tools.scan_food(jpeg)
+    db.x("INSERT INTO audit(ts,chat_id,tool,args,result,approved) VALUES(?,?,?,?,?,?)",
+         (db.now_iso(), "web", "scan_food", "{}", reply[:500], None))
+    return jsonify({"reply": reply, "tools": ["scan_food"]})
+
+
 @app.get("/api/state")
 def state():
     since = int(request.args.get("notes_since", 0))
@@ -123,6 +147,7 @@ def state():
         "todos": db.q("SELECT id, task, due FROM todos WHERE done=0 ORDER BY due IS NULL, due, id LIMIT 8"),
         "reminders": db.q("SELECT id, text, due_ts, recur FROM reminders WHERE active=1 ORDER BY due_ts LIMIT 6"),
         "spending": _spending(),
+        "calories": _calories(),
         "memories": db.q("SELECT COUNT(*) n FROM memories")[0]["n"],
         "pending": safety.pending(),
         "usage": {"used": safety.tokens_used_today(), "limit": Config.DAILY_TOKEN_LIMIT},

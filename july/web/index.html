@@ -138,6 +138,10 @@ body::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:50;
 .srow{display:grid;grid-template-columns:80px 1fr 60px;gap:8px;align-items:center;font-size:13px;margin-top:6px}
 .srow .bar{margin:0}
 .srow em{font-style:normal;text-align:right;color:var(--dim)}
+.food .tot small{font-size:11px;color:var(--dim);margin-left:6px}
+.food .bar.over div{background:#ff4d6d}
+.food .macros{display:flex;justify-content:space-between;font-size:12px;color:var(--dim);margin-top:8px}
+.food .macros b{color:var(--c);font-weight:normal}
 
 /* approvals + toasts */
 .overlay{position:fixed;inset:0;background:rgba(0,4,10,.6);backdrop-filter:blur(3px);z-index:60;display:none;place-items:center}
@@ -198,19 +202,64 @@ body.away .app{filter:brightness(.35) saturate(.5) blur(1px)}
 .awaytag{position:fixed;inset:0;display:none;place-items:center;z-index:40;pointer-events:none;font-family:var(--hud);
   font-size:clamp(24px,5vw,64px);letter-spacing:.6em;color:var(--m);text-shadow:0 0 30px var(--m)}
 body.away .awaytag{display:grid;animation:flick 2s infinite}
-/* boot sequence */
-.boot{position:fixed;inset:0;z-index:100;background:#01040a;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:6px;
-  font-family:var(--hud);font-size:12px;letter-spacing:.25em;color:var(--c);transition:opacity .8s,transform .8s;cursor:pointer}
-.boot.done{opacity:0;transform:scale(1.15);pointer-events:none}
-.boot .big{font-size:clamp(36px,8vw,96px);font-weight:800;letter-spacing:.4em;margin-bottom:18px;
-  background:linear-gradient(90deg,var(--c),var(--m2),var(--m));-webkit-background-clip:text;background-clip:text;color:transparent;
-  filter:drop-shadow(0 0 20px rgba(0,229,255,.5));animation:zoomin 1s ease-out}
-@keyframes zoomin{from{letter-spacing:2em;opacity:0;filter:blur(12px)}}
-.boot .ln{opacity:0;animation:fadein .25s forwards}.boot .ln b{color:var(--ok)}
+/* boot sequence: warp jump + arc reactor + glitch decode */
+.boot{position:fixed;inset:0;z-index:100;background:radial-gradient(ellipse at center,#06122a 0%,#01040a 70%);overflow:hidden;
+  font-family:var(--hud);color:var(--c);cursor:pointer;transition:opacity 1.2s cubic-bezier(.4,0,.2,1) .15s}
+.boot canvas{position:absolute;inset:0;width:100%;height:100%}
+.boot .scan{position:absolute;inset:0;pointer-events:none;
+  background:repeating-linear-gradient(0deg,rgba(0,0,0,.28) 0 1px,transparent 1px 3px)}
+.boot .scan::after{content:"";position:absolute;left:0;right:0;height:18%;top:-20%;
+  background:linear-gradient(180deg,transparent,rgba(0,229,255,.07),transparent);animation:scanbar 2.4s linear infinite}
+@keyframes scanbar{to{top:110%}}
+.boot .stage{position:absolute;inset:0;display:grid;justify-items:center;align-content:center;gap:16px;padding:20px}
+.boot .reactor{position:relative;width:min(560px,88vw);height:min(300px,40vh);display:grid;place-items:center}
+.boot .rings{position:absolute;left:50%;top:50%;width:min(330px,60vw,42vh);aspect-ratio:1;transform:translate(-50%,-50%);opacity:0;
+  animation:ringsin .9s .15s cubic-bezier(.2,1.4,.4,1) forwards}
+@keyframes ringsin{from{opacity:0;transform:translate(-50%,-50%) scale(.2) rotate(-90deg)}to{opacity:1;transform:translate(-50%,-50%) scale(1)}}
+.boot .rings svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.boot .r1{animation:spin 9s linear infinite}.boot .r2{animation:spin 5s linear infinite reverse}
+.boot .r3{animation:spin 14s linear infinite}.boot .r4{animation:spin 2.6s linear infinite reverse}
+@keyframes spin{to{transform:rotate(360deg)}}
+.boot .rings circle{fill:none}
+.boot .bcore{position:absolute;left:50%;top:50%;width:min(110px,20vw);aspect-ratio:1;transform:translate(-50%,-50%);border-radius:50%;
+  background:radial-gradient(circle,#fff 0%,var(--c2) 18%,rgba(0,229,255,.35) 45%,transparent 70%);filter:blur(2px);
+  animation:corepulse 1.1s ease-in-out infinite;opacity:.55}
+@keyframes corepulse{50%{transform:translate(-50%,-50%) scale(1.25);opacity:.9}}
+.boot .big{position:relative;font-size:clamp(40px,9vw,112px);font-weight:900;letter-spacing:.32em;padding-left:.32em;white-space:nowrap;
+  background:linear-gradient(90deg,var(--c),var(--m2),var(--m),var(--c));background-size:300% 100%;
+  -webkit-background-clip:text;background-clip:text;color:transparent;animation:hue 3s linear infinite;
+  filter:drop-shadow(0 0 18px rgba(0,229,255,.6)) drop-shadow(0 0 40px rgba(255,46,196,.35))}
+@keyframes hue{to{background-position:300% 0}}
+.boot .big::before,.boot .big::after{content:attr(data-t);position:absolute;inset:0;padding-left:.32em;
+  -webkit-background-clip:border-box;background-clip:border-box;background:none;-webkit-text-fill-color:currentColor;pointer-events:none;opacity:.85}
+.boot .big::before{color:#00f0ff;animation:glitchA 1.7s steps(1) infinite}
+.boot .big::after{color:#ff2ec4;animation:glitchB 1.3s steps(1) infinite}
+@keyframes glitchA{0%,100%{clip-path:inset(0 0 100% 0);transform:none}8%{clip-path:inset(10% 0 60% 0);transform:translate(-6px,-2px)}
+  12%{clip-path:inset(70% 0 5% 0);transform:translate(5px,1px)}16%{clip-path:inset(0 0 100% 0)}
+  60%{clip-path:inset(40% 0 35% 0);transform:translate(-9px,0)}63%{clip-path:inset(0 0 100% 0)}}
+@keyframes glitchB{0%,100%{clip-path:inset(0 0 100% 0);transform:none}20%{clip-path:inset(55% 0 20% 0);transform:translate(7px,2px)}
+  24%{clip-path:inset(5% 0 80% 0);transform:translate(-4px,-1px)}28%{clip-path:inset(0 0 100% 0)}
+  80%{clip-path:inset(25% 0 50% 0);transform:translate(8px,-2px)}83%{clip-path:inset(0 0 100% 0)}}
+.boot .sub{position:absolute;bottom:0;font-size:10px;letter-spacing:.7em;color:var(--m);text-shadow:0 0 12px var(--m);opacity:0;
+  animation:fadein .4s 1.1s forwards}
+.boot .sync{display:flex;flex-direction:column;align-items:center;gap:8px;opacity:0;animation:fadein .3s 1s forwards}
+.boot .pct{font-size:clamp(22px,3vw,34px);font-weight:800;letter-spacing:.2em;color:#fff;text-shadow:0 0 14px var(--c),0 0 30px var(--c)}
+.boot .pct small{font-size:10px;letter-spacing:.4em;color:var(--dim);margin-right:12px;text-shadow:none}
+.boot .bar2{width:min(520px,90vw);height:4px;background:rgba(0,229,255,.1);position:relative;overflow:hidden}
+.boot .bar2 div{position:absolute;inset:0 auto 0 0;width:0;background:linear-gradient(90deg,var(--c),var(--m2),var(--m));
+  box-shadow:0 0 16px var(--c),0 0 30px var(--m)}
+.boot .hello{font-size:clamp(14px,2vw,20px);letter-spacing:.55em;color:var(--m);text-shadow:0 0 18px var(--m);height:1.4em}
+.boot .corner{position:absolute;font-size:9px;letter-spacing:.2em;color:var(--dim);line-height:1.7;opacity:.8;white-space:pre}
+.boot .corner.tl0{top:22px;left:28px}.boot .corner.tr0{top:22px;right:28px;text-align:right}
+.boot .corner.bl0{bottom:22px;left:28px}.boot .corner.br0{bottom:22px;right:28px;text-align:right}
+.boot .brk{position:absolute;width:46px;height:46px;border:2px solid var(--c);opacity:.6;filter:drop-shadow(0 0 6px var(--c))}
+.boot .brk.a{top:10px;left:10px;border-right:0;border-bottom:0}.boot .brk.b{top:10px;right:10px;border-left:0;border-bottom:0}
+.boot .brk.c{bottom:10px;left:10px;border-right:0;border-top:0}.boot .brk.d{bottom:10px;right:10px;border-left:0;border-top:0}
+.boot .stage{transition:transform 1.2s cubic-bezier(.4,0,.2,1),opacity 1s ease,filter 1.2s ease}
+.boot.done .stage{transform:scale(1.12);opacity:0;filter:blur(4px)}
+.boot.done{opacity:0;pointer-events:none}
 @keyframes fadein{to{opacity:1}}
-.boot .prog{width:min(420px,70vw);height:3px;background:rgba(0,229,255,.12);margin-top:14px;overflow:hidden}
-.boot .prog div{height:100%;width:0;background:linear-gradient(90deg,var(--c),var(--m));box-shadow:0 0 12px var(--c);animation:prog 2.2s ease-in-out forwards}
-@keyframes prog{to{width:100%}}
+@media (prefers-reduced-motion:reduce){.boot *{animation-duration:.01s!important;animation-iteration-count:1!important}}
 
 .ghint{position:absolute;top:14%;left:50%;transform:translateX(-50%);font-family:var(--hud);font-size:22px;letter-spacing:.3em;
   color:var(--m);text-shadow:0 0 22px var(--m);pointer-events:none;animation:ghint 1.4s ease-out forwards;z-index:5;white-space:nowrap}
@@ -241,14 +290,29 @@ body.locked .lockscreen{display:grid}
 <body>
 <canvas id="bg"></canvas>
 <div class="boot" id="boot" title="Click to skip">
-  <div class="big">J.U.L.Y</div>
-  <div class="ln" style="animation-delay:.3s">INITIALIZING NEURAL CORE ......... <b>OK</b></div>
-  <div class="ln" style="animation-delay:.6s">LINKING GEMINI BRAIN ............ <b>OK</b></div>
-  <div class="ln" style="animation-delay:.9s">LOADING VOICE MATRIX: EMMA ...... <b>OK</b></div>
-  <div class="ln" style="animation-delay:1.2s">MOTION SENSOR ARRAY ............. <b>STANDBY</b></div>
-  <div class="ln" style="animation-delay:1.5s">SECURITY PROTOCOLS .............. <b>ARMED</b></div>
-  <div class="ln" style="animation-delay:1.9s;color:var(--m)" id="bootHello">WELCOME BACK</div>
-  <div class="prog"><div></div></div>
+  <canvas id="warp"></canvas>
+  <div class="scan"></div>
+  <div class="brk a"></div><div class="brk b"></div><div class="brk c"></div><div class="brk d"></div>
+  <div class="corner tl0" id="bcTL"></div><div class="corner tr0" id="bcTR"></div>
+  <div class="corner bl0" id="bcBL"></div><div class="corner br0">CLICK TO SKIP &#9656;&#9656;</div>
+  <div class="stage">
+    <div class="reactor">
+      <div class="rings">
+        <svg class="r1" viewBox="-100 -100 200 200"><circle r="96" stroke="rgba(0,229,255,.55)" stroke-width="1.5" stroke-dasharray="40 8 4 8"/></svg>
+        <svg class="r2" viewBox="-100 -100 200 200"><circle r="84" stroke="#ff2ec4" stroke-width="3" stroke-dasharray="70 30 10 30" opacity=".8"/></svg>
+        <svg class="r3" viewBox="-100 -100 200 200"><circle r="72" stroke="rgba(125,249,255,.5)" stroke-width="1" stroke-dasharray="2 4"/></svg>
+        <svg class="r4" viewBox="-100 -100 200 200"><circle r="60" stroke="#00e5ff" stroke-width="5" stroke-dasharray="20 120" opacity=".9"/></svg>
+      </div>
+      <div class="bcore"></div>
+      <div class="big" id="bootLogo" data-t="J.U.L.Y">J.U.L.Y</div>
+      <div class="sub">PERSONAL AI // ONLINE</div>
+    </div>
+    <div class="sync">
+      <div class="pct"><small>SYSTEM SYNC</small><span id="bootPct">0</span>%</div>
+      <div class="bar2"><div id="bootBar"></div></div>
+      <div class="hello" id="bootHello"></div>
+    </div>
+  </div>
 </div>
 <div class="awaytag">AWAY</div>
 <div class="app">
@@ -344,6 +408,10 @@ body.locked .lockscreen{display:grid}
       <div class="panel spend">
         <div class="ph">SPENDING <span>30 DAYS</span></div>
         <div id="spending"></div>
+      </div>
+      <div class="panel food">
+        <div class="ph">CALORIES <span id="foodCount">TODAY</span></div>
+        <div id="calories"></div>
       </div>
     </section>
   </main>
@@ -703,7 +771,7 @@ const GREET_AFTER = 60 * 1000;      // say "welcome back" if you were away at le
   motion.start = () => { if (!motion.on) start(); };
   motion.stop = () => { if (motion.on){ stop(); localStorage.removeItem("july.motion"); addMsg("sys", "MOTION SENSOR OFF"); } };
   $("#motionChip").onclick = () => motion.on ? motion.stop() : motion.start();
-  if (localStorage.getItem("july.motion")) setTimeout(start, 2600);   // re-arm after the boot screen
+  if (localStorage.getItem("july.motion")) setTimeout(start, 4800);   // re-arm after the boot screen
 })();
 
 /* ================= EXTRA FEATURES: gestures, face lock, clap, study mode, visualizer ================= */
@@ -771,6 +839,41 @@ function gestureAction(name){
   if (name === "Victory"){ hint("✌ SCREENSHOT"); return send("take a screenshot"); }
   if (name === "ILoveYou"){ hint("🤟"); return sayLine("Love you too, " + NAME + "."); }
   if (name === "Pointing_Up"){ hint("☝ VOLUME UP"); return send("volume up"); }
+}
+
+/* ---------- 🍽 food scan: one camera photo -> Gemini estimates calories -> logged ---------- */
+async function grabFrame(){
+  // try a sharper, separate stream first (the motion sensor runs at 320x240); fall back to the motion camera
+  let stream = null, v = null;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({video: {width: {ideal: 1280}, height: {ideal: 720}}, audio: false});
+    v = document.createElement("video"); v.muted = true; v.playsInline = true; v.srcObject = stream; await v.play();
+    for (let i = 0; i < 30 && v.readyState < 2; i++) await sleep(100);
+    await sleep(400);   // let exposure settle
+  } catch (e){ if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; v = await ensureCamera(); }
+  if (!v || !v.videoWidth) { if (stream) stream.getTracks().forEach(t => t.stop()); return null; }
+  const c = document.createElement("canvas"), k = Math.min(1, 1280 / v.videoWidth);
+  c.width = v.videoWidth * k; c.height = v.videoHeight * k;
+  c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  return c.toDataURL("image/jpeg", 0.85);
+}
+async function scanFood(){
+  if (busy) return;
+  busy = true; setState("thinking");
+  try {
+    const ask = "Hold your food up to the camera."; addMsg("j", esc(ask)); if (voiceOn) await speak(ask);
+    setState("thinking");
+    for (const n of ["3", "2", "1"]){ hint("🍽 " + n); await sleep(900); }
+    const img = await grabFrame();
+    if (!img){ addMsg("sys", "FOOD SCAN NEEDS THE CAMERA — ALLOW IT IN THE BROWSER"); return; }
+    hint("📸 SCANNING");
+    const r = await api("/api/food_scan", {image: img});
+    addMsg("j", md(r.reply), r.tools);
+    if (voiceOn) await speak(r.reply);
+    refresh();
+  } catch (e){ dbg("food scan failed: " + e.message); addMsg("sys", "FOOD SCAN FAILED — IS JULY RUNNING?"); }
+  finally { busy = false; setState("idle"); }
 }
 
 /* ---------- 🧑 face recognition + privacy lock (face-api, runs in the browser) ---------- */
@@ -943,11 +1046,97 @@ setTimeout(() => {
 
 /* ---------------- boot screen + panel effects ---------------- */
 document.querySelectorAll(".panel").forEach(p => p.insertAdjacentHTML("afterbegin", '<div class="sweep"></div><div class="edge"></div>'));
-$("#bootHello").textContent = `WELCOME BACK, ${NAME.toUpperCase()}`;
 let booted = false;
+function bootFx(){
+  const boot = $("#boot"); if (!boot || /[?&]noboot/.test(location.search)) return {stop(){}};
+  const cv = $("#warp"), g = cv.getContext("2d"), DPR = Math.min(2, devicePixelRatio || 1);
+  let W, H, raf, speed = 0.4, target = 2.5, alive = true;
+  const size = () => { W = cv.width = innerWidth * DPR; H = cv.height = innerHeight * DPR; };
+  size(); addEventListener("resize", size);
+  const COLS = ["125,249,255", "125,249,255", "125,249,255", "255,46,196", "177,140,255"];
+  const stars = Array.from({length: 520}, () => ({x: (Math.random() - .5) * 2, y: (Math.random() - .5) * 2, z: Math.random() || .5,
+    pz: 1, hue: COLS[Math.random() * COLS.length | 0]}));
+  function frame(){
+    if (!alive) return;
+    speed += (target - speed) * 0.04;
+    g.fillStyle = `rgba(1,4,10,${speed > 8 ? .18 : .35})`; g.fillRect(0, 0, W, H);
+    const cx = W / 2, cy = H / 2, k = Math.max(W, H) * .5;
+    for (const s of stars){
+      s.pz = s.z; s.z -= 0.0035 * speed;
+      if (s.z <= 0.01){ s.x = (Math.random() - .5) * 2; s.y = (Math.random() - .5) * 2; s.z = s.pz = 1; continue; }
+      const x = cx + s.x / s.z * k, y = cy + s.y / s.z * k, px = cx + s.x / s.pz * k, py = cy + s.y / s.pz * k;
+      g.strokeStyle = `rgba(${s.hue},${Math.min(1, (1 - s.z) * 1.4)})`; g.lineWidth = (1 - s.z) * 3 * DPR;
+      g.beginPath(); g.moveTo(px, py); g.lineTo(x, y); g.stroke();
+    }
+    raf = requestAnimationFrame(frame);
+  }
+  frame();
+
+  // letters decode out of random glyphs
+  const GL = "!<>-_\\/[]{}=+*^?#ΣΔΞΨΩ01", logo = $("#bootLogo"), word = "J.U.L.Y", rnd = () => GL[Math.random() * GL.length | 0];
+  let n = 0;
+  const dec = setInterval(() => {
+    n++;
+    const t = word.split("").map((ch, i) => ch === "." || n > 6 + i * 3 ? ch : rnd()).join("");
+    logo.textContent = logo.dataset.t = t;
+    if (n > 6 + word.length * 3){ clearInterval(dec); logo.textContent = logo.dataset.t = word; }
+  }, 45);
+
+  // corner telemetry
+  const hex = () => Math.random().toString(16).slice(2, 10).toUpperCase().padEnd(8, "0");
+  const tick = setInterval(() => {
+    $("#bcTL").textContent = `CORE TEMP ${(31 + Math.random() * 4).toFixed(1)}°C\nQUANTUM FLUX ${(Math.random() * 99).toFixed(2)}\nTHREADS ${navigator.hardwareConcurrency || 8} ONLINE`;
+    $("#bcTR").textContent = `${new Date().toLocaleTimeString([], {hour12: false})}\nMEM 0x${hex()}\nPKT 0x${hex()}`;
+    $("#bcBL").textContent = `WARP FACTOR ${speed.toFixed(1)}\nUPLINK ${(900 + Math.random() * 99).toFixed(0)} MB/s\nSIGNAL ${"▮".repeat(3 + (Math.random() * 3 | 0))}`;
+  }, 90);
+
+  // synth: rising power-up hum + soft blips (stays silent if the browser blocks audio)
+  let ac = null;
+  let master = null;
+  try { ac = new (window.AudioContext || window.webkitAudioContext)(); master = ac.createGain(); master.connect(ac.destination); } catch (e){}
+  function tone(f0, f1, dur, vol, type = "sine"){
+    if (!ac || ac.state !== "running") return;
+    const o = ac.createOscillator(), gn = ac.createGain(), t = ac.currentTime;
+    o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    gn.gain.setValueAtTime(0.0001, t); gn.gain.exponentialRampToValueAtTime(vol, t + Math.min(.08, dur / 4));
+    gn.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(gn).connect(master); o.start(t); o.stop(t + dur + .05);
+  }
+  if (ac) ac.resume().then(() => { tone(70, 280, 4.2, .045, "sine"); tone(140, 560, 4.2, .02, "triangle"); }).catch(() => {});
+
+  const timers = [], loops = [];
+
+  // sync counter
+  const t0 = performance.now(), DUR = 3300;
+  const ctr = setInterval(() => {
+    const p = Math.min(1, (performance.now() - t0) / DUR), e = 1 - Math.pow(1 - p, 2.2);
+    $("#bootPct").textContent = p >= 1 ? 100 : Math.floor(e * 100); $("#bootBar").style.width = e * 100 + "%";
+    if (p >= 1) clearInterval(ctr);
+  }, 30);
+
+  // welcome line types in and the warp speeds up a little
+  timers.push(setTimeout(() => {
+    const msg = `WELCOME BACK, ${NAME.toUpperCase()}`, h = $("#bootHello"); let i = 0;
+    const tw = setInterval(() => { i++; h.textContent = msg.slice(0, i) + (i < msg.length ? rnd() : ""); if (i >= msg.length) clearInterval(tw); }, 35);
+    loops.push(tw);
+    target = 6;
+  }, 2500));
+
+  return {
+    stop(){
+      target = 0.3;                                   // stars glide to a stop while the screen fades
+      [dec, tick, ctr, ...loops].forEach(clearInterval); timers.forEach(clearTimeout);
+      if (master && ac) master.gain.setTargetAtTime(0.0001, ac.currentTime, 0.35);   // hum fades out
+      setTimeout(() => { alive = false; cancelAnimationFrame(raf); removeEventListener("resize", size); if (ac) ac.close().catch(() => {}); }, 1500);
+    }
+  };
+}
+let BOOT = {stop(){}};
+try { BOOT = bootFx(); } catch (e){ dbg("boot fx: " + e.message); }   // a broken animation must never block startup
 function endBoot(){
   if (booted) return; booted = true;
-  $("#boot")?.classList.add("done"); orb.pulse(3); setTimeout(() => $("#boot")?.remove(), 900);
+  try { BOOT.stop(); } catch (e){ dbg("boot stop: " + e.message); }   // never let the animation block startup
+  $("#boot")?.classList.add("done"); orb.pulse(2); setTimeout(() => $("#boot")?.remove(), 1500);
   startup();
 }
 function startup(){
@@ -968,7 +1157,7 @@ function startup(){
   }, 3000);
 }
 $("#boot").onclick = endBoot;
-if (/[?&]noboot/.test(location.search)){ $("#boot").remove(); setTimeout(endBoot, 300); } else setTimeout(endBoot, 2500);
+if (/[?&]noboot/.test(location.search)){ $("#boot").remove(); setTimeout(endBoot, 300); } else setTimeout(endBoot, 3800);
 
 /* ---------------- chat ---------------- */
 const log = $("#log");
@@ -984,6 +1173,9 @@ function localCommand(text, how = ""){
   const t = text.toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim(), words = t.split(" ").length;
   const say = line => { addMsg("j", esc(line)); if (voiceOn) speak(line); };
   if (featureCommand(t)) return true;
+  if (words <= 12 && /(scan|check|look at|count).*(food|meal|plate|snack|breakfast|lunch|dinner)|how many calories (is|are|in) (this|these|that)/.test(t)){
+    scanFood(); return true;
+  }
   if (words <= 6 && !/^open /.test(t) && !/hand/.test(t) && /\b(motion|camera|sensor|tracking)\b/.test(t)){
     if (/\b(off|stop|disable|deactivate|disarm|close)\b/.test(t)){ motion.stop(); say("Motion sensor off."); }
     else { motion.start(); say("Motion sensor on. I can see you now, " + NAME + "."); }
@@ -1244,6 +1436,17 @@ async function refresh(){
   $("#spending").innerHTML = `<div class="tot">$${sp.total.toFixed(2)}</div>` + (sp.top.map(([c, v]) =>
     `<div class="srow"><span>${esc(c)}</span><div class="bar"><div style="width:${100*v/max}%"></div></div><em>$${v.toFixed(0)}</em></div>`).join("")
     || `<div class="empty">Say “I spent $12 on lunch”.</div>`);
+
+  const cal = s.calories;
+  if (cal){
+    const pct = Math.min(100, 100 * cal.calories / Math.max(1, cal.goal));
+    $("#foodCount").textContent = cal.count ? cal.count + " ITEMS TODAY" : "TODAY";
+    $("#calories").innerHTML = `<div class="tot">${cal.calories}<small>/ ${cal.goal} KCAL</small></div>` +
+      `<div class="bar${cal.left < 0 ? " over" : ""}"><div style="width:${pct}%"></div></div>` +
+      (cal.count ? `<div class="macros"><span>P <b>${cal.protein}g</b></span><span>C <b>${cal.carbs}g</b></span>` +
+        `<span>F <b>${cal.fat}g</b></span><span>${cal.left >= 0 ? cal.left + " LEFT" : -cal.left + " OVER"}</span></div>`
+       : `<div class="empty">Say “I had two eggs and toast”, or “scan my food”.</div>`);
+  }
 
   (s.pending || []).forEach(queueApproval);
   for (const n of s.notes){

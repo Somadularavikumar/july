@@ -405,3 +405,28 @@ def test_clap_still_works_after_talking():
     talk = np.concatenate([speech] * 6)                       # 6 s of loud talking
     _feed(c, np.concatenate([quiet, clap * 0.15, quiet, talk, quiet[:RATE // 2], clap * 0.15, quiet]))
     assert hits == [1, 1] or len(hits) == 2
+
+
+def test_meals_and_goal():
+    from july.tools import food_tools as f
+    assert "Nothing logged" in f.calories_today()
+    assert "2200" in f.set_calorie_goal(2200)
+    assert "between" in f.set_calorie_goal(50)
+    f.log_meal("2 eggs", 140, 12, 1, 10)
+    out = f.log_meal("toast", 160, 5, 30, 2)
+    assert "300 / 2200" in out and "1900 left" in out
+    t = f.today_data()
+    assert (t["calories"], t["protein"], t["carbs"], t["fat"]) == (300, 17, 31, 12)
+    assert "toast" in f.calories_today() and "300 kcal" in f.nutrition_summary(7)
+    mid = t["meals"][0]["id"]
+    assert "Removed" in f.delete_meal(mid) and f.today_data()["calories"] == 160
+    assert "over 5000" in f.log_meal("bad", 99999)
+
+
+def test_food_scan_parsing():
+    from july.tools import food_tools as f
+    txt = '```json\n{"items":[{"food":"apple","calories":95,"protein":0.5},{"food":"","calories":10},{"food":"x","calories":0}]}\n```'
+    assert [i["food"] for i in f._parse_items(txt)] == ["apple"]
+    assert f._parse_items("no json here") == [] and f._parse_items('{"items": 5}') == []
+    for name in ("log_meal", "calories_today", "set_calorie_goal", "nutrition_summary", "delete_meal"):
+        assert name in REGISTRY

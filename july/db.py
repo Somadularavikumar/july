@@ -1,4 +1,4 @@
-"""SQLite storage: memory, todos, reminders, notes, expenses, pending actions, audit log."""
+"""SQLite storage: memory, todos, reminders, notes, expenses, meals, pending actions, audit log."""
 import sqlite3
 import threading
 from datetime import datetime
@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS reminders (id INTEGER PRIMARY KEY, text TEXT NOT NULL
     recur TEXT, active INTEGER DEFAULT 1, created TEXT);
 CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, title TEXT, body TEXT, created TEXT);
 CREATE TABLE IF NOT EXISTS expenses (id INTEGER PRIMARY KEY, amount REAL, category TEXT, note TEXT, ts TEXT);
+CREATE TABLE IF NOT EXISTS meals (id INTEGER PRIMARY KEY, food TEXT, calories REAL, protein REAL, carbs REAL, fat REAL, ts TEXT);
 CREATE TABLE IF NOT EXISTS pending (id INTEGER PRIMARY KEY, chat_id TEXT, tool TEXT, args TEXT,
     summary TEXT, status TEXT DEFAULT 'pending', created TEXT);
 CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, ts TEXT, chat_id TEXT, tool TEXT, args TEXT,
