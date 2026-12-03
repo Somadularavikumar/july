@@ -88,7 +88,7 @@ body::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:50;
 /* center */
 .center{display:grid;grid-template-rows:1fr auto auto;gap:10px;min-height:0}
 .core{position:relative;min-height:0}
-#orb{position:absolute;inset:0;width:100%;height:100%}
+#orb,#holo{position:absolute;inset:0;width:100%;height:100%}
 .status{position:absolute;left:0;right:0;bottom:6px;text-align:center;font-family:var(--hud);letter-spacing:.5em;font-size:12px;color:var(--c);text-shadow:var(--glow)}
 .status small{display:block;letter-spacing:.2em;font-size:10px;color:var(--dim);margin-top:6px;min-height:14px}
 .log{height:clamp(170px,30vh,320px);overflow:auto;display:flex;flex-direction:column;gap:8px;padding-right:6px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
@@ -285,6 +285,39 @@ body.locked .lockscreen{display:grid}
   .col{overflow:visible}.chips{display:none}.top{justify-content:space-between}
   .inputbar{flex-wrap:wrap}.inputbar input{min-width:0;flex:1 1 60%}
 }
+/* ---------- side rails: panels live in drawers behind icons (hover, click or pinch to open) ---------- */
+.grid{grid-template-columns:minmax(0,1fr) !important}
+.center{width:min(1040px,calc(100vw - 190px));margin:0 auto}
+.col.drawer{position:fixed;top:50%;z-index:20;width:340px;max-height:82vh;overflow:auto;opacity:0;pointer-events:none;transition:opacity .3s,transform .3s}
+.col.drawer.l{left:84px;transform:translate(-16px,-50%)}
+.col.drawer.r{right:84px;transform:translate(16px,-50%)}
+.col.drawer.open{opacity:1;pointer-events:auto;transform:translate(0,-50%)}
+.col.drawer>.panel{display:none}
+.col.drawer>.panel.active{display:block}
+.rail{position:fixed;top:50%;transform:translateY(-50%);z-index:21;display:flex;flex-direction:column;gap:10px;padding:10px 8px;border:1px solid var(--line);background:rgba(3,12,22,.55);border-radius:30px;backdrop-filter:blur(6px)}
+.rail.l{left:16px}.rail.r{right:16px}
+.rb{position:relative;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:var(--c);background:none;border:1px solid transparent;cursor:pointer;transition:.2s}
+.rb svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.rb:hover,.rb.on{border-color:var(--line2);box-shadow:var(--glow);background:rgba(0,229,255,.08)}
+.rb.hand{border-color:var(--ok);box-shadow:0 0 14px rgba(61,255,168,.6);color:var(--ok)}
+.rb em{position:absolute;top:-3px;right:-3px;min-width:17px;height:17px;border-radius:9px;background:var(--warn);color:#000;font:700 10px var(--hud);display:grid;place-items:center;font-style:normal;padding:0 4px}
+.rb em[hidden]{display:none}
+.handHover{outline:2px solid var(--ok)!important;outline-offset:2px;box-shadow:0 0 14px rgba(61,255,168,.5)!important}
+.rb .tip{position:absolute;white-space:nowrap;font:10px var(--hud);letter-spacing:.2em;color:var(--dim);opacity:0;transition:.2s;pointer-events:none}
+.rail.l .tip{left:56px}.rail.r .tip{right:56px}
+.rb:hover .tip,.rb.hand .tip{opacity:1}
+.log{height:clamp(70px,11vh,120px);transition:height .35s}
+.log:hover,.center:focus-within .log{height:clamp(170px,32vh,320px)}
+#handCursor{position:fixed;left:0;top:0;z-index:200;width:34px;height:34px;margin:-17px 0 0 -17px;pointer-events:none;opacity:0;transition:opacity .25s;will-change:transform}
+#handCursor::before{content:"";position:absolute;inset:0;border:2px solid var(--ok);border-radius:50%;box-shadow:0 0 14px rgba(61,255,168,.6);transition:transform .12s,background .12s}
+#handCursor::after{content:"";position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px;border-radius:50%;background:var(--ok)}
+#handCursor.on{opacity:1}
+#handCursor.pinch::before{transform:scale(.55);background:rgba(61,255,168,.5)}
+#handCursor.calib::before{border-style:dashed;animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.pinchRipple{position:fixed;z-index:199;width:20px;height:20px;margin:-10px 0 0 -10px;border:2px solid var(--ok);border-radius:50%;pointer-events:none;animation:ripple .5s ease-out forwards}
+@keyframes ripple{to{transform:scale(3.5);opacity:0}}
+@media (max-width:1100px){.center{width:calc(100vw - 170px)}}
 </style>
 </head>
 <body>
@@ -327,8 +360,8 @@ body.locked .lockscreen{display:grid}
   </header>
 
   <main class="grid">
-    <!-- LEFT -->
-    <section class="col">
+    <!-- LEFT (drawer, opened from the left rail) -->
+    <section class="col drawer l" id="drawerL">
       <div class="panel">
         <div class="ph">DATE <span id="tzName"></span></div>
         <div class="datebox"><div class="bigday" id="bigDay">--</div>
@@ -362,6 +395,7 @@ body.locked .lockscreen{display:grid}
     <!-- CENTER -->
     <section class="center">
       <div class="core">
+        <canvas id="holo"></canvas>
         <canvas id="orb"></canvas>
         <div class="status"><span id="stateLabel">STANDING BY</span><small id="interim"></small></div>
       </div>
@@ -387,8 +421,8 @@ body.locked .lockscreen{display:grid}
       </div>
     </section>
 
-    <!-- RIGHT -->
-    <section class="col">
+    <!-- RIGHT (drawer, opened from the right rail) -->
+    <section class="col drawer r" id="drawerR">
       <div class="panel">
         <div class="ph">WEATHER <span id="wxPlace"></span></div>
         <div id="weather"><div class="empty">Scanning atmosphere…</div></div>
@@ -415,7 +449,10 @@ body.locked .lockscreen{display:grid}
       </div>
     </section>
   </main>
+  <nav class="rail l" id="railL"></nav>
+  <nav class="rail r" id="railR"></nav>
 </div>
+<div id="handCursor"></div>
 
 <div class="overlay" id="overlay">
   <div class="panel approve">
@@ -486,120 +523,215 @@ function setState(s){
 orb.pulse = (n = 1) => { for (let i = 0; i < n; i++) orb.waves.push({r: 0.9 - i*0.25, a: 1}); };
 addEventListener("mousemove", e => { if (!motion.on){ orb.tgx = (e.clientX / innerWidth - 0.5) * 2; orb.tgy = (e.clientY / innerHeight - 0.5) * 2; } });
 
-/* ---------------- Neural Galaxy (Ravi's combo) ----------------
-   3D tilt · comet notifications · supernova on done · voice nebula · listening waves ·
-   thought dive · black hole core (workload) · wake-word shooting stars · time-of-day colours */
-const galaxy = { workload: .3, comets: [], novas: [], shooters: [], newStars: [], toasts: [] };
+/* ---------------- Deep Scan hologram (replaces the Neural Galaxy) ----------------
+   A 3D alien head rendered as an amber scan hologram (WebGL raymarch) with a laser sheet sweeping through it.
+   2D overlay on #orb: comets = new emails, ring bursts = finished tasks, converging lasers = wake word,
+   callouts = live status (workload, vision, voice, scan). Same galaxy.* / orb.* hooks as before. */
+const galaxy = { workload: .3, comets: [], novas: [], shooters: [], toasts: [], flash: 0 };
 galaxy.comet = from => galaxy.comets.push({x: -.08, y: .12 + Math.random() * .3, vx: .005 + Math.random() * .003, vy: .0015 + Math.random() * .002, from});
-galaxy.nova = label => galaxy.novas.push({k: 0, label, i: -1});
-galaxy.shoot = () => { for (let i = 0; i < 7; i++) galaxy.shooters.push({a: Math.random() * 6.283, d: 1.5, sp: .025 + Math.random() * .015}); orb.pulse(2); };
+galaxy.nova = label => galaxy.novas.push({k: 0, label, a: Math.random() * 6.283});
+galaxy.shoot = () => { for (let i = 0; i < 7; i++) galaxy.shooters.push({a: Math.random() * 6.283, d: 1, sp: .025 + Math.random() * .015}); orb.pulse(2); galaxy.flash = 1; };
 galaxy.toast = (txt, col) => galaxy.toasts.push({txt, col, life: 1});
 (function(){
-  const cv = $("#orb"), c = cv.getContext("2d");
-  const MOODCOL = { idle:[[0,229,255],[255,60,220]], listening:[[61,255,168],[0,229,255]], thinking:[[170,110,255],[0,229,255]], speaking:[[255,60,220],[255,200,80]] };
-  const TOD = { MORNING:[[255,190,120],[255,120,160]], DAY:null, EVENING:[[255,120,80],[200,80,255]], NIGHT:[[90,110,255],[180,60,255]] };
-  const rgba = (q, a) => `rgba(${q[0]|0},${q[1]|0},${q[2]|0},${a})`, mix = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
-  const N = 2200, stars = [];
-  for (let i = 0; i < N; i++){ const arm = i % 3, r = Math.pow(Math.random(), .55) * .95 + .05;
-    stars.push({arm, r, a0: arm * 2.094 + r * 5.4 + (Math.random() - .5) * (.45 + r * .5), y: (Math.random() - .5) * .08 * (1.2 - r), tw: Math.random() * 6.28, sz: Math.random() < .03 ? 2.4 : .8 + Math.random() * .9}); }
-  const nebulae = Array.from({length: 9}, (_, i) => ({arm: i % 3, r: .3 + (i / 9) * .6, s: .12 + Math.random() * .1}));
-  let W, H, spin = 0, tiltX = 1.05, tiltY = 0, userTilt = 0, userTiltX = 0, dive = 0, col = [0,229,255], col2 = [255,60,220], hole = .3, t = 0;
-  function size(){ const dpr = Math.min(devicePixelRatio || 1, 2), b = cv.getBoundingClientRect(); cv.width = b.width * dpr; cv.height = b.height * dpr; c.setTransform(dpr, 0, 0, dpr, 0, 0); W = b.width; H = b.height; }
-  addEventListener("resize", size); size();
-  // drag the galaxy to tilt it (the orb also follows the mouse / your hand / motion)
-  let drag = null;
-  cv.style.pointerEvents = "auto"; cv.style.cursor = "grab";
-  cv.addEventListener("pointerdown", e => { drag = [e.clientX, e.clientY, userTilt, userTiltX]; cv.setPointerCapture(e.pointerId); cv.style.cursor = "grabbing"; });
-  cv.addEventListener("pointermove", e => { if (!drag) return; userTilt = drag[2] + (e.clientX - drag[0]) * .006; userTiltX = Math.max(-.8, Math.min(.4, drag[3] + (e.clientY - drag[1]) * .006)); });
-  cv.addEventListener("pointerup", () => { drag = null; cv.style.cursor = "grab"; });
-  function palette(){ const h = new Date().getHours(); return TOD[h < 10 ? "MORNING" : h < 17 ? "DAY" : h < 20 ? "EVENING" : "NIGHT"]; }
-  function project(x, y, z){
-    const ty = tiltY, tx = tiltX;
-    const x1 = x * Math.cos(ty) - z * Math.sin(ty), z1 = x * Math.sin(ty) + z * Math.cos(ty);
-    const y2 = y * Math.cos(tx) - z1 * Math.sin(tx), z2 = y * Math.sin(tx) + z1 * Math.cos(tx);
-    const R = Math.min(W * .5, H * .62) * .78 * (1 + dive * 1.6), f = 2.4 / (2.4 + z2 * (1 + dive * 2));
-    return [W / 2 + x1 * R * f, H / 2 - 10 + y2 * R * f, z2, f];
-  }
-  function frame(){
-    t += .016;
-    // mood level (same feel as before) + music visualizer / live mic
-    orb.level += (orb.target - orb.level) * .15;
-    if (orb.state === "speaking") orb.target = .3 + Math.abs(Math.sin(t * 9)) * .4 * Math.random();
-    else if (orb.state === "thinking") orb.target = .2 + Math.sin(t * 3) * .08;
-    else if (orb.state === "idle") orb.target = (FEAT.viz && FREQ) ? Math.min(.95, FREQ.reduce((a, b) => a + b, 0) / FREQ.length / 128 * 2.4) : .05 + (motion.on ? motion.level * 3 : 0);
-    const lvl = orb.level, pal = palette(), mc = MOODCOL[orb.state];
-    col = mix(col, pal ? mix(mc[0], pal[0], .35) : mc[0], .05); col2 = mix(col2, pal ? mix(mc[1], pal[1], .35) : mc[1], .05);
-    dive += ((orb.state === "thinking" ? 1 : 0) - dive) * .04;                   // thought dive
-    orb.warp = orb.state === "thinking" ? 1 : orb.state === "speaking" ? .5 : 0;  // background starfield speed
-    spin += .0022 + (orb.state === "thinking" ? .012 : 0) + lvl * .006 + dive * .02;
-    orb.gx += (orb.tgx - orb.gx) * .04; orb.gy += (orb.tgy - orb.gy) * .04;
-    tiltY = userTilt + orb.gx * .6 + t * .02; tiltX = 1.05 + userTiltX + orb.gy * .25;   // 3D tilt: drag + mouse/hand
-    hole += (galaxy.workload - hole) * .02;
+  const ov = $("#orb"), c = ov.getContext("2d"), hv = $("#holo");
+  const gl = hv.getContext("webgl", { premultipliedAlpha: true, antialias: false, powerPreference: "high-performance" });
+  const BASE = [1, .68, .25], EYE = [1, .5, .2], TINT = { listening: [.55, 1, .6], thinking: [1, .9, .6] };
+  const mix = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k), rgba = (q, a) => `rgba(${q[0]|0},${q[1]|0},${q[2]|0},${a})`;
+  let W = 0, H = 0, scale = .75, prog = null, U = {}, col = BASE.slice(), yaw = 0, pitch = 0, roll = 0, userYaw = 0, userPitch = 0, t = 0, scan = 0;
 
+  const FS = `precision highp float;
+uniform vec2 uRes; uniform float uT, uLvl, uState, uYaw, uPitch, uRoll, uBreath, uScan, uFlash; uniform vec3 uCol, uCol2;
+const float CAMY = -.42, CAMZ = 4.1, FADE = -1.15;
+mat2 rot(float a){ float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
+float smin(float a, float b, float k){ float h = clamp(.5 + .5 * (b - a) / k, 0., 1.); return mix(b, a, h) - k * h * (1. - h); }
+float smax(float a, float b, float k){ return -smin(-a, -b, k); }
+float sdEll(vec3 p, vec3 r){ float k0 = length(p / r), k1 = length(p / (r * r)); return k0 * (k0 - 1.) / k1; }
+float sdCap(vec3 p, vec3 a, vec3 b, float r){ vec3 pa = p - a, ba = b - a; float h = clamp(dot(pa, ba) / dot(ba, ba), 0., 1.); return length(pa - ba * h) - r; }
+float hash(vec3 p){ p = fract(p * .3183099 + .1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float noise(vec3 x){ vec3 i = floor(x), f = fract(x); f = f * f * (3. - 2. * f);
+  return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z); }
+const vec3 PIVOT = vec3(0., -.55, -.05);
+vec3 headSpace(vec3 p){ vec3 h = p - PIVOT; h.xy *= rot(uRoll); h.yz *= rot(uPitch); h.xz *= rot(uYaw); return h + PIVOT; }
+vec2 map(vec3 p){
+  vec3 q = p; q.y -= uBreath * .012; vec3 h = headSpace(q);
+  float d = sdEll(h - vec3(0., .28, -.12), vec3(.6, .66, .72));
+  vec3 f = h - vec3(0., -.3, .12); f.x *= 1. + .9 * clamp(-f.y, 0., .6);
+  d = smin(d, sdEll(f, vec3(.38, .5, .4)), .22);
+  d = smin(d, sdEll(h - vec3(0., -.78, .2), vec3(.11, .1, .11)), .12);
+  vec3 c = h; c.x = abs(c.x);
+  d = smin(d, sdEll(c - vec3(.3, -.2, .24), vec3(.12, .1, .12)), .15);
+  d = smax(d, -sdEll(c - vec3(.36, .12, .3), vec3(.08, .2, .1)), .12);
+  vec3 e = c - vec3(.245, -.05, .355); e.xy *= rot(-.5);
+  d = smax(d, -sdEll(e, vec3(.215, .115, .15)), .035);
+  float eye = sdEll(e, vec3(.214, .113, .146));
+  d = smin(d, sdEll(h - vec3(0., -.33, .52), vec3(.032, .08, .04)), .06);
+  d = smax(d, -sdEll(c - vec3(.026, -.4, .545), vec3(.011, .007, .03)), .01);
+  d = smax(d, -sdEll(h - vec3(0., -.57, .42), vec3(.085, .007, .08)), .015);
+  d = smin(d, sdCap(q, vec3(0., -.45, -.1), vec3(0., -1.4, -.12), .15), .16);
+  d = smin(d, sdEll(q - vec3(0., -1.62, -.12), vec3(1., .32, .42)), .32);
+  return eye < d ? vec2(eye, 2.) : vec2(d, 1.);
+}
+vec3 calcN(vec3 p){ vec2 e = vec2(.0015, -.0015);
+  return normalize(e.xyy * map(p + e.xyy).x + e.yyx * map(p + e.yyx).x + e.yxy * map(p + e.yxy).x + e.xxx * map(p + e.xxx).x); }
+vec3 shade(vec3 p, vec3 n, vec3 rd, float mat, float back){
+  vec3 hs = p.y > -.7 ? headSpace(p) : p; float ndv = abs(dot(n, -rd)), fr = pow(1. - ndv, 2.2);
+  vec3 g = abs(fract(hs * 13.) - .5); float diag = abs(fract((hs.x + hs.y) * 9.19) - .5);
+  float w = max(max(max(smoothstep(.45, .5, g.x), smoothstep(.45, .5, g.y)), smoothstep(.45, .5, g.z)), smoothstep(.46, .5, diag) * .7);
+  float vtx = smoothstep(.36, .5, g.x) * smoothstep(.36, .5, g.y) * smoothstep(.36, .5, g.z);
+  float above = smoothstep(uScan - .02, uScan + .06, p.y), band = exp(-abs(p.y - uScan) * 55.);
+  float broken = step(.55, noise(hs * 9. + floor(uT * 10.)));
+  float pulse = 1. + uLvl * .8 * sin(hs.y * 20. - uT * 12.) + uFlash * .8;
+  vec3 col = uCol * (fr * 1.3 + .03 + w * .85 * pulse * mix(1., .18 * broken, above) + vtx * 2.2 * (1. - above * .7));
+  col += mix(uCol, vec3(1.), .55) * band * 1.6;
+  col += vec3(1., .95, .8) * band * step(.93, hash(vec3(floor(hs.xz * 60.), floor(uT * 20.)))) * 3.;
+  if (mat > 1.5) col = uCol2 * (pow(1. - ndv, 1.8) * 1.5 + .28 + uLvl * .7) + mix(uCol2, vec3(1.), .6) * pow(ndv, 10.) * (.15 + uLvl * 1.2);
+  return col * (back > .5 ? .3 : 1.);
+}
+void main(){
+  vec2 uv = (gl_FragCoord.xy - .5 * uRes) / uRes.y;
+  if (uState > 1.5 && uState < 2.5){ float b = floor(uv.y * 30. + uT * 7.), f = floor(uT * 12.);
+    if (hash(vec3(b, f, 1.)) > .88) uv.x += (hash(vec3(b, 2., f)) - .5) * .05; }
+  vec3 ro = vec3(0., CAMY, CAMZ), rd = normalize(vec3(uv, -1.3)), col = vec3(0.);
+  float beam = smoothstep(.02, 0., abs(uv.x) - (.03 + (uv.y + .5) * .45)) * smoothstep(.55, -.5, uv.y);
+  col += uCol * beam * .05;
+  vec2 gp = uv * vec2(55., 28.) + vec2(0., -uT * 1.5); float hp = hash(vec3(floor(gp), 3.));
+  col += uCol * step(.93, hp) * smoothstep(.12, 0., length(fract(gp) - .5)) * beam * 2.2 * (.5 + .5 * sin(uT * 3. + hp * 40.));
+  vec2 pe = vec2(uv.x / .26, (uv.y + .475) / .03);
+  col += uCol * (smoothstep(.15, 0., abs(length(pe) - 1.)) * .9 + smoothstep(1., 0., length(pe)) * .25);
+  float t = 0., glow = 0.; vec2 h = vec2(1e3, 0.); bool hit = false;
+  for (int i = 0; i < 110; i++){ vec3 p = ro + rd * t; h = map(p); glow += exp(-max(h.x, 0.) * 22.) * .012;
+    if (h.x < .0006 * t){ hit = true; break; } t += h.x * .9; if (t > 10.) break; }
+  float tp = (uScan - ro.y) / rd.y;
+  if (tp > 0. && (!hit || tp < t + .6)){ vec3 pp = ro + rd * tp; float r = length(pp.xz * vec2(1., 1.3));
+    if (r < 1.35){ vec2 gg = abs(fract(pp.xz * 7.) - .5); float grid = max(smoothstep(.46, .5, gg.x), smoothstep(.46, .5, gg.y));
+      col += uCol * (.05 + grid * .22 + smoothstep(.04, 0., abs(r - 1.3)) * .8) * (hit && tp > t ? .25 : 1.) * smoothstep(1.35, .6, r); } }
+  if (hit){
+    vec3 p = ro + rd * t, n = calcN(p);
+    float t2 = t + .01; vec2 hb = vec2(-1., 1.);
+    for (int i = 0; i < 48; i++){ hb = map(ro + rd * t2); if (hb.x > 0.) break; t2 += max(-hb.x, .01); }
+    vec3 pb = ro + rd * t2;
+    col += shade(p, n, rd, h.y, 0.) * smoothstep(FADE - .45, FADE, p.y) + shade(pb, -calcN(pb), rd, hb.y, 1.) * smoothstep(FADE - .45, FADE, pb.y);
+  }
+  col += uCol * glow * .45;
+  col *= .84 + .16 * sin(gl_FragCoord.y * 1.4 + uT * 18.);
+  col *= .94 + .06 * noise(vec3(uT * 9., 0., 0.));
+  col = col * (2.51 * col + .03) / (col * (2.43 * col + .59) + .14);
+  col = pow(clamp(col, 0., 1.), vec3(1. / 2.2));
+  gl_FragColor = vec4(col, clamp(max(col.r, max(col.g, col.b)) * 1.1, 0., 1.));
+}`;
+  if (gl){
+    const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+    try {
+      prog = gl.createProgram();
+      gl.attachShader(prog, sh(gl.VERTEX_SHADER, "attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}"));
+      gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+      gl.useProgram(prog);
+      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      ["uRes","uT","uLvl","uState","uYaw","uPitch","uRoll","uBreath","uScan","uFlash","uCol","uCol2"].forEach(n => U[n] = gl.getUniformLocation(prog, n));
+      gl.clearColor(0, 0, 0, 0);
+    } catch (e){ prog = null; console.warn("hologram shader failed:", e); }
+  }
+  function size(){ const dpr = Math.min(devicePixelRatio || 1, 2), b = ov.getBoundingClientRect(); W = b.width; H = b.height;
+    ov.width = W * dpr; ov.height = H * dpr; c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (gl){ hv.width = Math.max(1, W * dpr * scale | 0); hv.height = Math.max(1, H * dpr * scale | 0); gl.viewport(0, 0, hv.width, hv.height); } }
+  addEventListener("resize", size); if (window.ResizeObserver) new ResizeObserver(size).observe(ov); size();
+  // drag to turn her head (she also follows the mouse / your hand / motion)
+  let drag = null;
+  ov.style.pointerEvents = "auto"; ov.style.cursor = "grab";
+  ov.addEventListener("pointerdown", e => { drag = [e.clientX, e.clientY, userYaw, userPitch]; ov.setPointerCapture(e.pointerId); ov.style.cursor = "grabbing"; });
+  ov.addEventListener("pointermove", e => { if (!drag) return; userYaw = Math.max(-1, Math.min(1, drag[2] + (e.clientX - drag[0]) * .006)); userPitch = Math.max(-.4, Math.min(.4, drag[3] + (e.clientY - drag[1]) * .004)); });
+  ov.addEventListener("pointerup", () => { drag = null; ov.style.cursor = "grab"; });
+  ov.addEventListener("dblclick", () => { userYaw = 0; userPitch = 0; });
+
+  const P3 = (x, y, z) => { const k = 1.3 / (4.1 - z); return [W / 2 + x * k * H, H / 2 - (y + .42) * k * H]; };
+  function callout(C, p, side, text){
+    const [x, y] = P3(...p), lx = x + side * Math.min(110, W * .08), ly = y - 24, ex = side > 0 ? Math.min(W - 6, lx + 150) : Math.max(6, lx - 150);
+    c.strokeStyle = rgba(C, .55); c.lineWidth = 1; c.beginPath(); c.moveTo(x, y); c.lineTo(lx, ly); c.lineTo(ex, ly); c.stroke();
+    c.fillStyle = rgba(C, .9); c.beginPath(); c.arc(x, y, 2.5, 0, 6.283); c.fill();
+    c.textAlign = side > 0 ? "right" : "left"; c.fillText(text, ex, ly - 5);
+  }
+  function overlay(lvl, st){
     c.clearRect(0, 0, W, H);
-    c.globalCompositeOperation = "lighter";
-    // voice nebula
-    for (const n of nebulae){
-      const a = n.arm * 2.094 + n.r * 5.4 + spin * (1.7 - n.r), [x, y, , f] = project(Math.cos(a) * n.r, 0, Math.sin(a) * n.r);
-      const rad = Math.min(W, H) * n.s * f * (1 + lvl * (orb.state === "speaking" ? 1.4 : .5)) * (1 + dive);
-      const g = c.createRadialGradient(x, y, 0, x, y, rad), cc = n.arm === 1 ? col2 : col;
-      g.addColorStop(0, rgba(cc, .12 + lvl * .14)); g.addColorStop(1, rgba(cc, 0)); c.fillStyle = g; c.beginPath(); c.arc(x, y, rad, 0, 6.283); c.fill();
-    }
-    // stars (+ listening waves, + warp streaks while diving)
-    const P = new Array(N), listening = orb.state === "listening";
-    for (let i = 0; i < N; i++){
-      const s = stars[i]; let r = s.r;
-      if (listening) r *= 1 + Math.sin(s.r * 18 - t * 6) * .028 * (lvl + .2);
-      const a = s.a0 + spin * (1.7 - s.r), p = project(Math.cos(a) * r, s.y, Math.sin(a) * r); P[i] = p;
-      const cc = mix(col, col2, s.r), b = .35 + .65 * Math.abs(Math.sin(s.tw + t * 2)), sz = s.sz * p[3] * (1 + dive);
-      c.fillStyle = rgba(cc, b * (1 - s.r * .35) * Math.min(1, p[3] * 1.2));
-      if (dive > .2){ const dx = p[0] - W / 2, dy = p[1] - H / 2; c.strokeStyle = c.fillStyle; c.lineWidth = sz; c.beginPath(); c.moveTo(p[0], p[1]); c.lineTo(p[0] + dx * .06 * dive, p[1] + dy * .06 * dive); c.stroke(); }
-      else c.fillRect(p[0], p[1], sz, sz);
-    }
-    for (const ns of galaxy.newStars){ const a = ns.a0 + spin * (1.7 - ns.r), p = project(Math.cos(a) * ns.r, 0, Math.sin(a) * ns.r); ns.glow = Math.max(0, ns.glow - .003);
-      c.fillStyle = rgba([255,220,140], .55 + ns.glow * .45); c.beginPath(); c.arc(p[0], p[1], 1.5 + ns.glow * 3, 0, 6.283); c.fill(); }
-    // black hole core: size = workload
-    const [cx, cy] = project(0, 0, 0), hr = Math.min(W, H) * (.025 + hole * .045) * (1 + lvl * .15);
-    const ring = c.createRadialGradient(cx, cy, hr * .9, cx, cy, hr * 2.6); ring.addColorStop(0, rgba([255,215,150], .95)); ring.addColorStop(.25, rgba(col2, .5)); ring.addColorStop(1, "rgba(0,0,0,0)");
-    c.fillStyle = ring; c.beginPath(); c.arc(cx, cy, hr * 2.6, 0, 6.283); c.fill();
-    c.globalCompositeOperation = "source-over"; c.fillStyle = "#000"; c.beginPath(); c.arc(cx, cy, hr, 0, 6.283); c.fill(); c.globalCompositeOperation = "lighter";
-    // shock rings (mood changes, speaking, pulses)
-    if (orb.state === "speaking" && Math.random() < .06) orb.waves.push({r: .2, a: .8});
+    const C = col.map(v => v * 255), head = P3(0, .15, 0), ex = W / 2, ey = H / 2 + .475 * H;
+    c.font = "600 11px Consolas, monospace";
+    const pct = Math.max(0, Math.min(100, ((scan + 1.5) / 2.65 * 100) | 0)), vis = motion.on || FEAT.gestures || FEAT.faceLock;
+    const voice = { speaking: "TRANSMITTING", listening: "RECEIVING", thinking: "PROCESSING", idle: "STANDBY" }[st];
+    callout(C, [.42, .55, .1], 1, "CRANIAL LOAD  " + Math.round(galaxy.workload * 100) + "%");
+    callout(C, [.26, -.05, .42], 1, "OCULAR ARRAY  " + (vis ? "TRACKING" : "STANDBY"));
+    callout(C, [-.2, -.62, .3], -1, "VOICE  " + voice);
+    callout(C, [-.55, .2, 0], -1, "SCAN  " + pct + "%");
+    // pulse rings at the emitter (mood changes, speaking, wake)
+    if (st === "speaking" && Math.random() < .06) orb.waves.push({r: .2, a: .8});
     orb.waves = orb.waves.filter(w => (w.r += .012, w.a -= .012) > 0);
-    for (const w of orb.waves){ c.strokeStyle = rgba(col2, w.a); c.lineWidth = 2; c.beginPath();
-      for (let k = 0; k <= 60; k++){ const a = k / 60 * 6.283, [x, y] = project(Math.cos(a) * w.r * 1.2, 0, Math.sin(a) * w.r * 1.2); k ? c.lineTo(x, y) : c.moveTo(x, y); } c.stroke(); }
-    // comets = new emails
+    for (const w of orb.waves){ c.strokeStyle = rgba(C, w.a * .8); c.lineWidth = 1.5; c.beginPath(); c.ellipse(ex, ey, w.r * H * .45, w.r * H * .06, 0, 0, 6.283); c.stroke(); }
+    c.save(); c.translate(ex, ey); c.scale(1, .13);
+    for (let k = 0; k < 2; k++){ c.rotate(t * (k ? -.4 : .25)); c.strokeStyle = rgba(C, .35); c.lineWidth = 2; c.setLineDash([18, 12 + k * 18]); c.beginPath(); c.arc(0, 0, H * (.3 + k * .07), 0, 6.283); c.stroke(); }
+    c.restore(); c.setLineDash([]);
+    // comets = new emails: fly into her head and light up the scan
     galaxy.comets = galaxy.comets.filter(cm => {
       cm.x += cm.vx; cm.y += cm.vy; const X = cm.x * W, Y = cm.y * H;
       const g = c.createLinearGradient(X, Y, X - 140, Y - 30); g.addColorStop(0, "rgba(255,230,170,.95)"); g.addColorStop(1, "rgba(255,190,80,0)");
       c.strokeStyle = g; c.lineWidth = 3; c.beginPath(); c.moveTo(X, Y); c.lineTo(X - 140, Y - 30); c.stroke();
       c.fillStyle = "#fff"; c.beginPath(); c.arc(X, Y, 3.5, 0, 6.283); c.fill();
-      c.globalCompositeOperation = "source-over"; c.font = "12px Rajdhani, Inter, sans-serif"; c.fillStyle = "rgba(255,220,150,.95)"; c.fillText("✉ " + cm.from, X + 10, Y - 8); c.globalCompositeOperation = "lighter";
-      if (Math.hypot(X - cx, Y - cy) < Math.min(W, H) * .22 || cm.x > 1.1){
-        galaxy.newStars.push({r: .3 + Math.random() * .5, a0: Math.random() * 6.283, glow: 1}); if (galaxy.newStars.length > 40) galaxy.newStars.shift();
-        galaxy.toast("✉ NEW EMAIL · " + cm.from.toUpperCase(), [255,200,120]); return false; }
+      c.font = "12px Rajdhani, Inter, sans-serif"; c.textAlign = "left"; c.fillStyle = "rgba(255,220,150,.95)"; c.fillText("✉ " + cm.from, X + 10, Y - 8);
+      if (Math.hypot(X - head[0], Y - head[1]) < H * .16 || cm.x > 1.1){ galaxy.flash = 1; galaxy.toast("✉ NEW EMAIL · " + cm.from.toUpperCase(), [255,200,120]); return false; }
       return true; });
-    // supernovas = finished tasks
-    galaxy.novas = galaxy.novas.filter(n => { if (n.i < 0) n.i = Math.floor(Math.random() * N * .7) + N * .2 | 0; n.k += .018; const p = P[n.i]; if (!p) return false;
-      const r = n.k * Math.min(W, H) * .2, g = c.createRadialGradient(p[0], p[1], 0, p[0], p[1], r + 10);
-      g.addColorStop(0, rgba([255,255,255], Math.max(0, 1 - n.k))); g.addColorStop(.4, rgba([255,200,120], Math.max(0, .8 - n.k))); g.addColorStop(1, "rgba(0,0,0,0)");
-      c.fillStyle = g; c.beginPath(); c.arc(p[0], p[1], r + 10, 0, 6.283); c.fill();
-      c.strokeStyle = rgba([61,255,168], Math.max(0, 1 - n.k)); c.lineWidth = 2; c.beginPath(); c.arc(p[0], p[1], r * 1.3, 0, 6.283); c.stroke();
-      if (!n.said){ n.said = 1; galaxy.toast("✓ " + n.label, [61,255,168]); }
+    // ring bursts = finished tasks
+    galaxy.novas = galaxy.novas.filter(n => { n.k += .018;
+      const x = head[0] + Math.cos(n.a) * H * .2, y = head[1] + Math.sin(n.a) * H * .24, r = n.k * H * .12;
+      const g = c.createRadialGradient(x, y, 0, x, y, r + 10); g.addColorStop(0, `rgba(255,255,255,${Math.max(0, 1 - n.k)})`); g.addColorStop(.4, `rgba(255,200,120,${Math.max(0, .7 - n.k)})`); g.addColorStop(1, "rgba(0,0,0,0)");
+      c.fillStyle = g; c.beginPath(); c.arc(x, y, r + 10, 0, 6.283); c.fill();
+      c.strokeStyle = `rgba(61,255,168,${Math.max(0, 1 - n.k)})`; c.lineWidth = 2; c.beginPath(); c.arc(x, y, r * 1.3, 0, 6.283); c.stroke();
+      if (!n.said){ n.said = 1; galaxy.flash = 1; galaxy.toast("✓ " + n.label, [61,255,168]); }
       return n.k < 1.2; });
-    // shooting stars = wake word
-    galaxy.shooters = galaxy.shooters.filter(sh => { sh.d -= sh.sp;
-      const [x, y] = project(Math.cos(sh.a) * sh.d, 0, Math.sin(sh.a) * sh.d), [x2, y2] = project(Math.cos(sh.a) * (sh.d + .25), 0, Math.sin(sh.a) * (sh.d + .25));
-      const g = c.createLinearGradient(x, y, x2, y2); g.addColorStop(0, "rgba(255,255,255,1)"); g.addColorStop(1, rgba([61,255,168], 0));
-      c.strokeStyle = g; c.lineWidth = 2.5; c.beginPath(); c.moveTo(x, y); c.lineTo(x2, y2); c.stroke(); return sh.d > .05; });
-    c.globalCompositeOperation = "source-over";
+    // converging lasers = wake word
+    galaxy.shooters = galaxy.shooters.filter(s => { s.d -= s.sp;
+      const R = H * .55, x1 = head[0] + Math.cos(s.a) * R * s.d, y1 = head[1] + Math.sin(s.a) * R * s.d, x2 = head[0] + Math.cos(s.a) * R * (s.d + .25), y2 = head[1] + Math.sin(s.a) * R * (s.d + .25);
+      const g = c.createLinearGradient(x1, y1, x2, y2); g.addColorStop(0, "rgba(255,255,255,1)"); g.addColorStop(1, rgba(C, 0));
+      c.strokeStyle = g; c.lineWidth = 2.5; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); return s.d > .05; });
     // event captions
     galaxy.toasts = galaxy.toasts.filter(tt => (tt.life -= .005) > 0).slice(-3);
     galaxy.toasts.forEach((tt, i) => { c.font = "11px Orbitron, monospace"; c.textAlign = "center"; c.fillStyle = rgba(tt.col, Math.min(1, tt.life * 2)); c.fillText(tt.txt, W / 2, 22 + i * 18); });
     c.textAlign = "left";
+  }
+
+  let last = performance.now(), fpsT = 0, fpsN = 0;
+  function frame(now){
+    const dt = Math.min(.05, Math.max(0, (now - last) / 1000)); last = now; t += dt;
+    // mood level (same as before) + music visualizer / live mic
+    orb.level += (orb.target - orb.level) * .15;
+    if (orb.state === "speaking") orb.target = .3 + Math.abs(Math.sin(t * 9)) * .4 * Math.random();
+    else if (orb.state === "thinking") orb.target = .2 + Math.sin(t * 3) * .08;
+    else if (orb.state === "idle") orb.target = (FEAT.viz && FREQ) ? Math.min(.95, FREQ.reduce((a, b) => a + b, 0) / FREQ.length / 128 * 2.4) : .05 + (motion.on ? motion.level * 3 : 0);
+    const lvl = orb.level, st = orb.state;
+    orb.warp = st === "thinking" ? 1 : st === "speaking" ? .5 : 0;                // background starfield speed
+    orb.gx += (orb.tgx - orb.gx) * .04; orb.gy += (orb.tgy - orb.gy) * .04;
+    galaxy.flash *= .95;
+    col = mix(col, TINT[st] ? mix(BASE, TINT[st], .3) : st === "speaking" ? BASE.map(v => Math.min(1, v * 1.15)) : BASE, .05);
+    scan = Math.sin(t * (st === "thinking" ? 1.5 : .6) + galaxy.workload) * 1.15 - .35;
+    const ty = Math.sin(t * .27) * .2 + orb.gx * .35 + userYaw;
+    const tp = Math.sin(t * .19) * .04 + orb.gy * .12 + userPitch + (st === "thinking" ? -.12 : 0) + (st === "speaking" ? Math.sin(t * 7) * lvl * .03 : 0);
+    const tr = st === "listening" ? .1 : Math.sin(t * .23) * .03;
+    yaw += (ty - yaw) * .04; pitch += (tp - pitch) * .04; roll += (tr - roll) * .04;
+    if (prog && W > 0 && H > 0){
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.uniform2f(U.uRes, hv.width, hv.height); gl.uniform1f(U.uT, t); gl.uniform1f(U.uLvl, lvl);
+      gl.uniform1f(U.uState, { idle: 0, listening: 1, thinking: 2, speaking: 3 }[st] || 0);
+      gl.uniform1f(U.uYaw, yaw); gl.uniform1f(U.uPitch, pitch); gl.uniform1f(U.uRoll, roll); gl.uniform1f(U.uBreath, Math.sin(t * 1.3));
+      gl.uniform1f(U.uScan, scan); gl.uniform1f(U.uFlash, galaxy.flash); gl.uniform3fv(U.uCol, col); gl.uniform3fv(U.uCol2, EYE);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    overlay(lvl, st);
+    // keep it smooth on laptop GPUs: lower the render resolution if frames drop
+    fpsT += dt; fpsN++;
+    if (fpsT > 2){ const fps = fpsN / fpsT; fpsT = 0; fpsN = 0;
+      if (fps < 40 && scale > .4){ scale -= .1; size(); } else if (fps > 58 && scale < .9){ scale += .05; size(); } }
     requestAnimationFrame(frame);
   }
-  frame();
+  requestAnimationFrame(frame);
 })();
 
 /* ---------------- background: deep space (nebulae, star layers, distant galaxies, dust, shooting stars) ---------------- */
@@ -792,7 +924,7 @@ async function ensureCamera(){
 }
 
 /* ---------- ✋ hand gestures (MediaPipe, runs in the browser) ---------- */
-let gr = null, gTimer = null, gName = "", gSince = 0, gFired = 0, palm = [];
+let gr = null, gTimer = null, gName = "", gSince = 0, gFired = 0, palm = [], gLastVT = -1;
 async function gesturesOn(){
   const v = await ensureCamera(); if (!v){ addMsg("sys", "GESTURES NEED THE CAMERA"); return false; }
   if (!gr){
@@ -801,25 +933,29 @@ async function gesturesOn(){
       const vis = await import(MP + "/vision_bundle.mjs");
       const fs = await vis.FilesetResolver.forVisionTasks(MP + "/wasm");
       const model = "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task";
-      try { gr = await vis.GestureRecognizer.createFromOptions(fs, {baseOptions: {modelAssetPath: model, delegate: "GPU"}, runningMode: "VIDEO", numHands: 1}); }
-      catch (e){ gr = await vis.GestureRecognizer.createFromOptions(fs, {baseOptions: {modelAssetPath: model, delegate: "CPU"}, runningMode: "VIDEO", numHands: 1}); }
+      try { gr = await vis.GestureRecognizer.createFromOptions(fs, {baseOptions: {modelAssetPath: model, delegate: "GPU"}, runningMode: "VIDEO", numHands: 1, minHandDetectionConfidence: .6, minHandPresenceConfidence: .6, minTrackingConfidence: .6}); }
+      catch (e){ gr = await vis.GestureRecognizer.createFromOptions(fs, {baseOptions: {modelAssetPath: model, delegate: "CPU"}, runningMode: "VIDEO", numHands: 1, minHandDetectionConfidence: .6, minHandPresenceConfidence: .6, minTrackingConfidence: .6}); }
     } catch (e){ dbg("gesture load failed: " + e.message); addMsg("sys", "COULDN'T LOAD HAND TRACKING (NEEDS INTERNET)"); return false; }
   }
-  clearInterval(gTimer); gTimer = setInterval(gestureTick, 110);
-  FEAT.gestures = true; localStorage.setItem("july.gestures", "1"); chip("gestChip", true, "ON");
+  FEAT.gestures = true; localStorage.setItem("july.gestures", "1"); setHandMode(HANDMODE);
   return true;
 }
-function gesturesOff(){ clearInterval(gTimer); gTimer = null; FEAT.gestures = false; localStorage.removeItem("july.gestures"); chip("gestChip", false, "OFF"); }
+function gesturesOff(){ clearInterval(gTimer); gTimer = null; FEAT.gestures = false; handNav(null); cameraQuality(false); localStorage.removeItem("july.gestures"); chip("gestChip", false, "OFF"); }
 function gestureTick(){
   const v = motion.video;
   if (!gr || !motion.on || !v || v.readyState < 2 || document.body.classList.contains("locked")) return;
+  if (v.currentTime === gLastVT) return; gLastVT = v.currentTime;          // only new camera frames
   let r; try { r = gr.recognizeForVideo(v, performance.now()); } catch (e){ return; }
   const g = r.gestures && r.gestures[0] && r.gestures[0][0], lm = r.landmarks && r.landmarks[0], now = Date.now();
-  if (!g || !lm){ gName = ""; palm = []; FEAT.hand = null; return; }
+  if (!g || !lm){ gName = ""; palm = []; FEAT.hand = null; handLost(); return; }
   const x = 1 - lm[9].x, y = lm[9].y;                     // palm centre, mirrored
-  FEAT.hand = {x, y, t: now}; orb.tgx = (x - 0.5) * 2.4; orb.tgy = (y - 0.5) * 2.4;   // orb follows your hand
+  FEAT.hand = {x, y, t: now}; orb.tgx = (x - 0.5) * 2.4; orb.tgy = (y - 0.5) * 2.4;   // July follows your hand
   const name = g.score > 0.55 ? g.categoryName : "None";
   if (name !== gName){ gName = name; gSince = now; }
+  // 🤟 held for a moment = switch between gesture mode and pointer mode (works in both)
+  if (name === "ILoveYou" && now - gSince > 550 && now - gFired > 1500){ gFired = now; handNav(null); return setHandMode(HANDMODE === "pointer" ? "gesture" : "pointer", true); }
+  if (HANDMODE === "pointer"){ if (name !== "ILoveYou") handNav(lm); return; }   // pointer mode: cursor + pinch only, the other gestures rest
+  handNav(null);
   if (name === "Open_Palm"){                              // swipe = open palm moving fast sideways
     palm.push([now, x]); palm = palm.filter(p => now - p[0] < 500);
     if (palm.length > 2 && Math.abs(palm[palm.length - 1][1] - palm[0][1]) > 0.3 && now - gFired > 1500){
@@ -837,8 +973,163 @@ function gestureAction(name){
   if (name === "Closed_Fist"){ hint("✊ STOP"); speechSynthesis.cancel(); setState("idle"); return; }
   if (name === "Open_Palm" && !busy && orb.state !== "speaking"){ hint("✋ LISTENING"); galaxy.shoot(); armed = true; speak("Yes?"); return; }
   if (name === "Victory"){ hint("✌ SCREENSHOT"); return send("take a screenshot"); }
-  if (name === "ILoveYou"){ hint("🤟"); return sayLine("Love you too, " + NAME + "."); }
   if (name === "Pointing_Up"){ hint("☝ VOLUME UP"); return send("volume up"); }
+}
+
+/* ---------- side rails: every panel sits behind an icon; hover, click or pinch to open its drawer ---------- */
+const RAIL = { L: ["date", "system", "motion", "reminders"], R: ["weather", "agenda", "coursework", "tasks", "spending", "calories"] };
+const RLABEL = { date: "DATE", system: "SYSTEM", motion: "MOTION SENSOR", reminders: "REMINDERS", weather: "WEATHER", agenda: "AGENDA", coursework: "COURSEWORK", tasks: "TASKS", spending: "SPENDING", calories: "CALORIES" };
+const RICON = {
+  date: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+  system: '<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M15 2v2M9 2v2M15 20v2M9 20v2M2 15h2M2 9h2M20 15h2M20 9h2"/>',
+  motion: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  reminders: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',
+  weather: '<path d="M17.5 19H7a5 5 0 1 1 1.3-9.8A6 6 0 0 1 19.5 11 4 4 0 0 1 17.5 19z"/>',
+  agenda: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  coursework: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>',
+  tasks: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="m8 12 3 3 5-6"/>',
+  spending: '<path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>',
+  calories: '<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.4-.5-2-1-3-1-2.1-.2-4.1 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.2.4-2.3 1-3.3.4 1.6 1.7 2.8 2.5 2.8z"/>'
+};
+const drawerState = { key: null, pinned: false, timer: null };
+const sideOf = k => RAIL.L.includes(k) ? "L" : "R";
+function openDrawer(k, pin, ms){
+  clearTimeout(drawerState.timer);
+  const side = sideOf(k), dr = $("#drawer" + side);
+  $("#drawer" + (side === "L" ? "R" : "L")).classList.remove("open");
+  dr.querySelectorAll(":scope > .panel").forEach(p => p.classList.toggle("active", p.dataset.k === k));
+  dr.classList.add("open");
+  document.querySelectorAll(".rb").forEach(b => b.classList.toggle("on", b.dataset.k === k));
+  drawerState.key = k; drawerState.pinned = !!pin;
+  if (ms) schedClose(ms);
+}
+function schedClose(ms){ clearTimeout(drawerState.timer); drawerState.timer = setTimeout(closeDrawers, ms); }
+function closeDrawers(){ clearTimeout(drawerState.timer); document.querySelectorAll(".col.drawer").forEach(d => d.classList.remove("open"));
+  document.querySelectorAll(".rb").forEach(b => b.classList.remove("on")); drawerState.key = null; drawerState.pinned = false; }
+for (const side of ["L", "R"]){
+  const dr = $("#drawer" + side), rail = $("#rail" + side);
+  [...dr.children].filter(e => e.classList.contains("panel")).forEach((p, i) => p.dataset.k = RAIL[side][i]);
+  RAIL[side].forEach(k => { const b = document.createElement("button"); b.type = "button"; b.className = "rb"; b.dataset.k = k; b.setAttribute("aria-label", RLABEL[k]);
+    b.innerHTML = `<svg viewBox="0 0 24 24">${RICON[k]}</svg><em hidden></em><span class="tip">${RLABEL[k]}</span>`;
+    b.onmouseenter = () => { if (!drawerState.pinned) openDrawer(k, false); };
+    b.onclick = () => (drawerState.key === k && drawerState.pinned) ? closeDrawers() : openDrawer(k, true);
+    rail.appendChild(b); });
+  rail.onmouseleave = dr.onmouseleave = () => { if (!drawerState.pinned) schedClose(500); };
+  dr.onmouseenter = () => clearTimeout(drawerState.timer);
+}
+addEventListener("pointerdown", e => { if (drawerState.key && !e.target.closest(".rail,.col.drawer")) closeDrawers(); });
+addEventListener("keydown", e => { if (e.key === "Escape") closeDrawers(); });
+function railBadges(){   // counts from the panel headers ("2 TO DO", "2 OPEN", ...)
+  const n = id => { const m = (($("#" + id) || {}).textContent || "").match(/\d+/); return m ? +m[0] : 0; };
+  const set = (k, v) => { const em = document.querySelector(`.rb[data-k="${k}"] em`); if (em){ em.hidden = !v; em.textContent = v; } };
+  set("coursework", n("cwCount")); set("tasks", n("todoCount")); set("reminders", n("remCount"));
+}
+setInterval(railBadges, 1500);
+// when you ask July about something, its drawer opens by itself for a few seconds
+const TOPIC = [[/weather|rain|snow|temperature|forecast|umbrella/i, "weather"], [/\bdue\b|assignment|homework|coursework|canvas|exam|quiz/i, "coursework"],
+  [/calendar|agenda|meeting|event|schedule/i, "agenda"], [/\btasks?\b|to-?dos?/i, "tasks"], [/remind/i, "reminders"], [/spent|spend|expense|budget/i, "spending"],
+  [/calorie|kcal|protein|\bate\b|breakfast|lunch|dinner|scan my food/i, "calories"], [/\bcpu\b|\bram\b|memory|battery|disk usage|system status/i, "system"], [/what day|today's date|the date/i, "date"]];
+function autoOpen(text){ if (drawerState.pinned) return; for (const [re, k] of TOPIC) if (re.test(text || "")) return openDrawer(k, false, 9000); }
+
+/* ---------- 🖱 pointer mode: hand cursor + pinch to click ----------
+   Only runs in pointer mode (🤟 or "pointer mode" to switch), so it never fights the other gestures.
+   - Tracking: the camera is bumped to 640x480 @30fps and every new frame is processed (finer landmarks).
+   - Position: index-finger knuckle (doesn't move when you pinch), One-Euro filtered, mapped through a
+     comfortable "reach box" that is centred on where your hand rests (auto-calibrated when pointer mode starts).
+   - Drawing: a 60fps loop glides the cursor to the target, so it moves smoothly between camera frames.
+   - Snapping: gentle pull to the nearest button, with hysteresis so it doesn't flick between neighbours.
+   - Pinch: thumb tip to index tip in 3D, relative to hand size; must hold 2 frames; clicks where you were
+     just before pinching. A missed frame or two doesn't hide the cursor. */
+function oneEuro(minCut, beta){ let xp = null, dxp = 0, tp = 0;
+  const a = (c, dt) => { const r = 2 * Math.PI * c * dt; return r / (r + 1); };
+  const f = (x, t) => { if (xp === null){ xp = x; tp = t; return x; } const dt = Math.max(.001, (t - tp) / 1000); tp = t;
+    dxp += a(1, dt) * ((x - xp) / dt - dxp); xp += a(minCut + beta * Math.abs(dxp), dt) * (x - xp); return xp; };
+  f.reset = () => { xp = null; dxp = 0; }; return f; }
+const NAV = { tx: innerWidth / 2, ty: innerHeight / 2, x: innerWidth / 2, y: innerHeight / 2, on: false, seen: 0,
+  pinch: false, close: 0, open: 0, freeze: 0, el: null, fx: oneEuro(.8, .04), fy: oneEuro(.8, .04), hist: [],
+  rects: [], rectsAt: 0, center: JSON.parse(localStorage.getItem("july.handcenter") || "null") || {x: .5, y: .45}, calib: null };
+const SNAP = ".rb, .col.drawer.open button, .col.drawer.open .chk, .quick button, #micBtn, #form button, .chip, .overlay.show button, .winbtns button";
+const d3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, (a.z || 0) - (b.z || 0));
+const REACH = { w: .46, h: .40 };   // part of the camera view that covers the whole screen (smaller = less arm movement)
+function handLost(){ if (NAV.on && performance.now() - NAV.seen > 350) handNav(null); }
+function handNav(lm){
+  const cur = $("#handCursor");
+  if (!lm){ if (NAV.on || cur.classList.contains("on")){ NAV.on = false; cur.classList.remove("on", "pinch", "calib"); NAV.pinch = false; NAV.close = NAV.open = 0;
+      NAV.fx.reset(); NAV.fy.reset(); NAV.hist = []; setHandHover(null); } return; }
+  const now = performance.now(), ax = 1 - lm[5].x, ay = lm[5].y;                 // index knuckle, mirrored
+  NAV.seen = now;
+  if (NAV.calib){                                                              // auto-centre: average where the hand rests
+    if (!NAV.calib.pts.length) NAV.calib.t0 = now; NAV.calib.pts.push([ax, ay]); cur.classList.add("on", "calib"); NAV.on = true;
+    if (now - NAV.calib.t0 > 900){ const n = NAV.calib.pts.length; NAV.center = { x: NAV.calib.pts.reduce((s, p) => s + p[0], 0) / n, y: NAV.calib.pts.reduce((s, p) => s + p[1], 0) / n };
+      localStorage.setItem("july.handcenter", JSON.stringify(NAV.center)); NAV.calib = null; cur.classList.remove("calib"); hint("🎯 CENTRED"); }
+    NAV.tx = innerWidth / 2; NAV.ty = innerHeight / 2; return;
+  }
+  const gx = Math.min(1, Math.max(0, (ax - NAV.center.x) / REACH.w + .5)), gy = Math.min(1, Math.max(0, (ay - NAV.center.y) / REACH.h + .5));
+  let px = NAV.fx(gx * innerWidth, now), py = NAV.fy(gy * innerHeight, now);
+  if (NAV.hx === undefined || !NAV.on){ NAV.hx = px; NAV.hy = py; }             // dead zone: tiny tremors don't move the cursor
+  { const dx = px - NAV.hx, dy = py - NAV.hy, dd = Math.hypot(dx, dy), DZ = 5;
+    if (dd > DZ){ NAV.hx += dx * (1 - DZ / dd); NAV.hy += dy * (1 - DZ / dd); } px = NAV.hx; py = NAV.hy; }
+  NAV.hist.push([now, px, py]); NAV.hist = NAV.hist.filter(h => now - h[0] < 140);
+  if (!NAV.on){ NAV.x = px; NAV.y = py; NAV.on = true; cur.classList.add("on"); }
+  const scale = d3(lm[0], lm[5]) || .1, d = d3(lm[4], lm[8]) / scale;
+  if (!NAV.pinch){ NAV.close = d < .33 ? NAV.close + 1 : 0;
+    if (NAV.close >= 2){ NAV.pinch = true; NAV.open = 0; NAV.freeze = now + 220; const h = NAV.hist[0] || [0, px, py];
+      setTarget(h[1], h[2], true); cur.classList.add("pinch"); return pinchClick(); } }
+  else { NAV.open = d > .45 ? NAV.open + 1 : 0; if (NAV.open >= 2){ NAV.pinch = false; cur.classList.remove("pinch"); } }
+  if (now < NAV.freeze) return;                                                 // brief hold so the click doesn't smear
+  setTarget(px, py, false);
+}
+function snapRects(){
+  const now = performance.now(); if (now - NAV.rectsAt < 200) return NAV.rects; NAV.rectsAt = now;
+  NAV.rects = [...document.querySelectorAll(SNAP)].map(el => { const r = el.getBoundingClientRect(); return { el, cx: r.left + r.width / 2, cy: r.top + r.height / 2, rad: Math.min(r.width, r.height) / 2, w: r.width }; }).filter(r => r.w);
+  return NAV.rects;
+}
+function setTarget(px, py, keep){
+  let best = null;
+  if (!keep){
+    let bd = 34;
+    for (const r of snapRects()){
+      const dd = Math.hypot(px - r.cx, py - r.cy) - r.rad - (r.el === NAV.el ? 22 : 0);   // the current button is "stickier"
+      if (dd < bd){ bd = dd; best = r; } }
+  } else best = NAV.rects.find(r => r.el === NAV.el) || null;
+  let sx = px, sy = py;
+  if (best){ const k = keep ? .6 : .4; sx = px + (best.cx - px) * k; sy = py + (best.cy - py) * k; }
+  NAV.tx = sx; NAV.ty = sy;
+  if (performance.now() - (NAV.rafAt || 0) > 80){ NAV.x = sx; NAV.y = sy; $("#handCursor").style.transform = `translate3d(${sx.toFixed(1)}px,${sy.toFixed(1)}px,0)`; }   // browser throttling frames: move directly
+  if (!keep) setHandHover(best ? best.el : document.elementFromPoint(px, py));
+}
+(function cursorLoop(){   // 60fps glide toward the latest target
+  let last = performance.now();
+  const step = t => { const dt = Math.min(64, t - last); last = t; NAV.rafAt = t;
+    if (NAV.on){ const k = 1 - Math.exp(-dt / 38); NAV.x += (NAV.tx - NAV.x) * k; NAV.y += (NAV.ty - NAV.y) * k;
+      $("#handCursor").style.transform = `translate3d(${NAV.x.toFixed(1)}px,${NAV.y.toFixed(1)}px,0)`; }
+    requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+})();
+function setHandHover(el){
+  if (NAV.el && NAV.el !== el && NAV.el.classList) NAV.el.classList.remove("handHover");
+  NAV.el = el; const rb = el && el.closest ? el.closest(".rb") : null;
+  document.querySelectorAll(".rb.hand").forEach(b => b !== rb && b.classList.remove("hand"));
+  if (rb) rb.classList.add("hand"); else if (el && el.matches && el.matches(SNAP)) el.classList.add("handHover");
+}
+function pinchClick(){
+  const r = document.createElement("div"); r.className = "pinchRipple"; r.style.left = NAV.tx + "px"; r.style.top = NAV.ty + "px"; document.body.appendChild(r); setTimeout(() => r.remove(), 600);
+  const el = NAV.el, t = el && el.closest ? el.closest("button,.rb,.chk,a,input,[data-q],.chip") : null;
+  if (t){ if (t.tagName === "INPUT") t.focus(); else t.click(); }
+  else if (!(el && el.closest && el.closest(".col.drawer"))) closeDrawers();
+}
+function recenterHand(){ NAV.calib = { t0: performance.now(), pts: [] }; hint("✋ HOLD YOUR HAND STILL…"); }
+async function cameraQuality(hi){   // sharper, faster frames while pointing; back to light 320x240 otherwise
+  const tr = motion.stream && motion.stream.getVideoTracks()[0]; if (!tr || !tr.applyConstraints) return;
+  try { await tr.applyConstraints(hi ? {width: {ideal: 640}, height: {ideal: 480}, frameRate: {ideal: 30}} : {width: {ideal: 320}, height: {ideal: 240}}); } catch (e){}
+}
+let HANDMODE = localStorage.getItem("july.handmode") === "pointer" ? "pointer" : "gesture";
+function setHandMode(m, announce){
+  const was = HANDMODE; HANDMODE = m; localStorage.setItem("july.handmode", m);
+  if (FEAT.gestures){ clearInterval(gTimer); gTimer = setInterval(gestureTick, m === "pointer" ? 15 : 110); chip("gestChip", true, m === "pointer" ? "POINTER" : "GESTURE"); cameraQuality(m === "pointer"); }
+  if (m !== "pointer") handNav(null);
+  else if (announce || !localStorage.getItem("july.handcenter")) recenterHand();
+  if (announce){ hint(m === "pointer" ? "🖱 POINTER MODE" : "✋ GESTURE MODE"); galaxy.toast(m === "pointer" ? "POINTER MODE · PINCH TO CLICK" : "GESTURE MODE", [61,255,168]); }
 }
 
 /* ---------- 🍽 food scan: one camera photo -> Gemini estimates calories -> logged ---------- */
@@ -1005,8 +1296,17 @@ function studyStop(silent){
 /* ---------- voice / typed commands for all of the above ---------- */
 function featureCommand(t){
   const on = !/\b(off|stop|disable|end|deactivate)\b/.test(t);
+  if (/\b(re-?cent(er|re)|calibrate)\b.*\b(cursor|pointer|hand)\b|\b(cursor|pointer|hand)\b.*\b(re-?cent(er|re)|calibrate)\b/.test(t) && t.split(" ").length <= 6){
+    (FEAT.gestures ? Promise.resolve(true) : gesturesOn()).then(ok => { if (!ok) return; if (HANDMODE !== "pointer") setHandMode("pointer", true); recenterHand(); sayLine("Hold your hand where it feels comfortable."); });
+    return true;
+  }
+  if (/\b(pointer|cursor|mouse|pinch|gesture) mode\b/.test(t) && t.split(" ").length <= 5){
+    const m = /gesture mode/.test(t) ? "gesture" : "pointer";
+    (FEAT.gestures ? Promise.resolve(true) : gesturesOn()).then(ok => ok && (setHandMode(m, true), sayLine(m === "pointer" ? "Pointer mode. Pinch to click." : "Gesture mode.")));
+    return true;
+  }
   if (/\b(gestures?|hand tracking|hand control)\b/.test(t) && t.split(" ").length <= 5){
-    if (on) gesturesOn().then(ok => ok && sayLine("Hand gestures on. Open palm to talk, thumbs up to approve, fist to stop."));
+    if (on) gesturesOn().then(ok => ok && sayLine(HANDMODE === "pointer" ? "Pointer mode on. Point with your hand and pinch to click. Show me the rock sign to switch to gestures." : "Hand gestures on. Open palm to talk, thumbs up to approve, fist to stop. Show me the rock sign for pointer mode."));
     else { gesturesOff(); sayLine("Hand gestures off."); }
     return true;
   }
@@ -1035,7 +1335,7 @@ function featureCommand(t){
 document.querySelector(".chips").insertAdjacentHTML("beforeend",
   '<div class="chip motion" id="gestChip" title="Hand gestures">GESTURES <b>OFF</b></div>' +
   '<div class="chip motion" id="faceChip" title="Face lock">FACE LOCK <b>OFF</b></div>');
-$("#gestChip").onclick = () => FEAT.gestures ? gesturesOff() : gesturesOn();
+$("#gestChip").onclick = () => !FEAT.gestures ? (setHandMode("gesture"), gesturesOn()) : HANDMODE === "gesture" ? setHandMode("pointer", true) : gesturesOff();   // OFF -> GESTURE -> POINTER -> OFF
 $("#faceChip").onclick = () => FEAT.faceLock ? faceLockOff() : faceLockOn();
 $(".core").insertAdjacentHTML("beforeend", '<div class="studybox" id="studybox"><div class="lb" id="studyLabel">FOCUS</div><div class="tm" id="studyTime">25:00</div></div>');
 document.body.insertAdjacentHTML("beforeend", '<div class="lockscreen"><div>🔒<br>LOCKED<br><small>UNKNOWN USER · ONLY ' + esc(NAME.toUpperCase()) + ' CAN UNLOCK</small></div></div>');
@@ -1198,6 +1498,7 @@ function localCommand(text, how = ""){
   return false;
 }
 async function send(text, voice = false, how = ""){
+  try { autoOpen(text); } catch (e){}
   text = text.trim(); if (!text || busy || document.body.classList.contains("locked")) return;
   if (localCommand(text, how)){ addMsg("you", esc(text)); return; }
   busy = true; addMsg("you", esc(text)); setState("thinking"); $("#interim").textContent = "";
