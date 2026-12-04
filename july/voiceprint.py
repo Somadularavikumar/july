@@ -168,7 +168,7 @@ def judge(voice, adapt=True):
         # short phrases scored 0.13-0.40, same as strangers), so don't guess: let it through, judge the real command
         print(f"[voice lock] score={score:.2f} speech={secs:.1f}s -> too short to judge, allowed", flush=True)
         return None, score
-    need = p["thr"] - (0.04 if secs < 1.5 else 0.0)
+    need = p["thr"] - (0.05 if secs < 2.5 else 0.02)     # everyday commands are short and casual: a little gentler
     ok = score >= need
     print(f"[voice lock] score={score:.2f} need={need:.2f} speech={secs:.1f}s -> {'you' if ok else 'NOT you'}", flush=True)
     if adapt and ok and score >= p["thr"] + 0.06 and secs >= 1.5:

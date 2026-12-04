@@ -188,6 +188,27 @@ def xray_part():
         return jsonify({"error": str(e)[:200]}), 502
 
 
+@app.post("/api/xray/assembly")
+def xray_assembly():
+    """Build mode: the order the parts go together in, one spoken line per step."""
+    d = request.get_json(force=True) or {}
+    try:
+        return jsonify(xray.assembly(str(d.get("name", "")), d.get("parts") or []))
+    except Exception as e:
+        return jsonify({"error": str(e)[:200]}), 502
+
+
+@app.post("/api/xray/diagnose")
+def xray_diagnose():
+    """"What's wrong with it?": the parts that most likely cause the problem you describe."""
+    d = request.get_json(force=True) or {}
+    try:
+        return jsonify(xray.diagnose(str(d.get("name", "")), d.get("parts") or [], str(d.get("problem", "")),
+                                     _scans.get(str(d.get("scan", "")))))
+    except Exception as e:
+        return jsonify({"error": str(e)[:200]}), 502
+
+
 # ---------------- voice lock (only answer the owner's voice) ----------------
 _enroll = {}    # sentence number -> (voiceprint, seconds) while learning your voice
 

@@ -18,19 +18,21 @@ Built by [@Somadularavikumar](https://github.com/Somadularavikumar).
 | 🔍 **Research** | Searches the web, reads the top pages in parallel and answers with sources. |
 | 🌐 **Do things** | Open websites and an allow-list of apps, play music on YouTube, save code and files to `Documents\July`. |
 | 📷 **Motion sensor** | Optional webcam presence detection: follows you, greets you when you come back, dims when you leave. Processed locally, never recorded. |
-| ✋ **Hand gestures** | Webcam hand tracking (MediaPipe, in the browser) with two modes, only one active at a time. **Gesture mode:** open palm to talk, thumbs up/down to approve/deny, fist to stop, swipe to dismiss, ✌ for a screenshot. **Pointer mode:** a smoothed, magnetic cursor follows your index knuckle (it auto-centres on where your hand rests; say "recenter cursor" to redo it); **pinch** thumb and index to click, e.g. pinch a side-rail icon to open that panel. Switch modes by holding 🤟 for half a second, saying "pointer mode" / "gesture mode", or tapping the GESTURES chip (off → gesture → pointer). July follows your hand. |
+| ✋ **Hand pointer** | Webcam hand tracking (MediaPipe, in the browser): a smoothed, magnetic cursor follows your index knuckle (it auto-centres on where your hand rests; say "recenter cursor" to redo it) and you **pinch** thumb and index to click, e.g. pinch a side-rail icon to open that panel. "July, pointer on / off" or the HAND POINTER chip. July follows your hand. |
 | 🧑 **Face lock** | Learns your face (face-api, in the browser). Greets you by name and hides the HUD if someone else sits down. |
+| 🚶 **Walk-away lock** | "July, lock when I leave": with the dashboard open, if the camera sees nobody and you haven't touched the keyboard or mouse for 30 seconds, July locks Windows. "Walk-away lock off" (or the WALK LOCK chip) turns it off. |
 | 👁️ **Screen vision** | "July, what's on my screen?" / "explain this error": takes a screenshot (hiding her own window) and answers with Gemini vision. |
 | 💻 **Laptop control** | Volume, mute, brightness, play/pause/next track, lock PC, screenshots, low-battery warnings. |
-| 📚 **Study mode** | Pomodoro timer on the orb with lofi music and breaks. "Quiz me on…" asks one question at a time and keeps score. |
+| 📚 **Study mode** | "July, study mode" (or "focus for 45 minutes") works from the Island and the dashboard: focus rounds with lofi music, July stays quiet during focus, and each break starts with one quiz question from your notes. "Stop studying" ends it. "Quiz me on…" asks one question at a time and keeps score. |
+| ☀️ **Morning briefing** | "Good morning, July" (or "brief me"): weather, today's classes and calendar, what's due, reminders and unread email, read out loud with the details as drips. At `BRIEFING_TIME` it's prepared quietly and waits for you. |
 | 🎭 **Personalities** | "Be sarcastic", "hype coach", "formal", "talk like a pirate"… |
 | 🎵 **Visualizer & clap** | The galaxy dances to music; double-clap to wake her. |
 | 🫧 **Desktop Island** | Say "July" (or clap) and a little gooey island with eyes drops from the top of your screen, listens, and answers out loud in a card. Timers pop out as a green twin, music becomes a pink twin you can tap to swap into a full player (⏮ ⏯ ⏭), and notifications drip down as bubbles. Say **"open dashboard"** to open the full July window. `ISLAND=0` in `.env` turns it off. |
-| 🩻 **X-Ray Scan** | Say **"July, scan this"** and hold an object up to the camera. July recognises it and turns it into a glowing 3D hologram. **Open your left hand** to explode it and see the parts inside (chips, batteries, springs…). **Pinch a part with your right hand** to pull it out and see its info card; **pinch, hold, then open your hand** to expand it into a full holographic data panel. Make a fist (or press Esc) to close it. Voice works too: "explode", "tell me about the battery", "scan again", "close scan". Uses free Gemini; the inside is based on public teardowns and marked *estimated* when unsure. |
+| 🩻 **X-Ray Scan** | Say **"July, scan this"** and hold an object up to the camera. July recognises it and turns it into a glowing 3D hologram. **Open your left hand** to explode it and see the parts inside (chips, batteries, springs…). **Pinch a part with your right hand** to pull it out and see its info card; **pinch, hold, then open your hand** to expand it into a full holographic data panel. Make a fist (or press Esc) to close it. Voice works too: "explode", "tell me about the battery", "scan again", "close scan". **"How does it go together?"** rebuilds it piece by piece while July explains each step; **"What's wrong with it? It won't charge"** lights up the parts most likely to blame, with simple checks and the usual fix (always marked estimated). Uses free Gemini; the inside is based on public teardowns and marked *estimated* when unsure. |
 | 👏 **Open with a clap or her name** | With her window closed, one clap or saying "July" opens her (offline speech recognition, nothing leaves the laptop). |
 | ⏰ **Organizer** | To-dos, reminders (one-off and recurring), notes, memory ("remember that…"), expenses, calculator, daily briefing. |
 | 🍽 **Calorie tracker** | "I had two eggs and toast" → July estimates calories + protein/carbs/fat and logs them. "Scan my food" takes a camera photo and estimates it (Gemini). Daily goal, weekly summary, dashboard panel. |
-| 📱 **Telegram** | Optional: chat with July from your phone and approve actions with buttons. |
+| 📱 **Telegram** | Optional: chat with July from your phone and approve actions with buttons. Pair your phone by saying "July, connect my phone" and sending the 6-digit code to your bot. |
 
 ## Quick start (Windows)
 
@@ -93,7 +95,11 @@ Set `CANVAS_URL` to your school's Canvas (e.g. `https://yourschool.instructure.c
 - **Calendar feed** (due dates only): Canvas → Calendar → **Calendar Feed** → `CANVAS_ICS_URL`.
 
 ### Telegram
-Message **@BotFather** → `/newbot` → put the token in `TELEGRAM_BOT_TOKEN`. Start July, message your bot, and it replies with your user id: put that in `TELEGRAM_ALLOWED_USER_IDS` and restart. When the HUD is running, the bot runs inside it too.
+1. In Telegram, message **@BotFather**, send `/newbot` and follow the steps. It gives you a token (a long code).
+2. Open `.env` in Notepad and paste the token after `TELEGRAM_BOT_TOKEN=`. Save, then restart July.
+3. Say **"July, connect my phone"**. The Island shows a 6-digit code for 10 minutes: send it to your bot. Done, only your phone can use it.
+
+(Or put your Telegram user id in `TELEGRAM_ALLOWED_USER_IDS` yourself.) When the HUD is running, the bot runs inside it too.
 
 ### Claude instead of Gemini
 Set `LLM_PROVIDER=claude` and `ANTHROPIC_API_KEY` (paid). `DAILY_TOKEN_LIMIT` caps usage (0 = no cap).
@@ -103,10 +109,13 @@ Set `LLM_PROVIDER=claude` and `ANTHROPIC_API_KEY` (paid). `DAILY_TOKEN_LIMIT` ca
 - **"July, motion on / off"**: webcam motion sensor.
 - **"July, mute / unmute / stop"**: speech control.
 - **"July, play lofi"**, **"July, open Word"**: instant shortcuts.
-- **"July, gestures on"**, **"learn my face"**, **"face lock on"**: camera features.
+- **"July, pointer on"**, **"learn my face"**, **"face lock on"**: camera features.
 - **"July, what's on my screen?"**: screen vision.
 - **"July, volume 30"**, **"next song"**, **"brightness up"**, **"lock my PC"**, **"take a screenshot"**: laptop control.
 - **"July, study mode 25 minutes"**, **"stop studying"**, **"quiz me on networking"**: study tools.
+- **"Good morning, July"** / **"brief me"**: your morning briefing. **"July, connect my phone"**: pair Telegram.
+- **"July, lock when I leave"** / **"walk-away lock off"**: lock the laptop when you walk away (dashboard open).
+- In an X-Ray scan: **"how does it go together?"**, **"what's wrong with it?"**, **"stop the build"**.
 - **"July, be sarcastic"** / **"normal mode"**: personality. **"visualizer on"**, **"clap off"**.
 - **"July, shut down"** / "goodbye": quit completely (closing the window instead keeps her listening for a clap or her name).
 

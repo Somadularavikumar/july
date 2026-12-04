@@ -990,27 +990,36 @@ function gestureTick(){
   const name = g.score > 0.55 ? g.categoryName : "None";
   if (name !== gName){ gName = name; gSince = now; }
   // 🤟 held for a moment = switch between gesture mode and pointer mode (works in both)
-  if (name === "ILoveYou" && now - gSince > 550 && now - gFired > 1500){ gFired = now; handNav(null); return setHandMode(HANDMODE === "pointer" ? "gesture" : "pointer", true); }
   if (HANDMODE === "pointer"){ if (name !== "ILoveYou") handNav(lm); return; }   // pointer mode: cursor + pinch only, the other gestures rest
   handNav(null);
   if (name === "Open_Palm"){                              // swipe = open palm moving fast sideways
     palm.push([now, x]); palm = palm.filter(p => now - p[0] < 500);
     if (palm.length > 2 && Math.abs(palm[palm.length - 1][1] - palm[0][1]) > 0.3 && now - gFired > 1500){
-      gFired = now; palm = []; return gestureAction("Swipe");
+      const dir = palm[palm.length - 1][1] > palm[0][1] ? "Right" : "Left";
+      gFired = now; palm = []; return gestureAction("Swipe", dir);
     }
   } else palm = [];
   if (name !== "None" && now - gSince > 700 && now - gFired > 2200){ gFired = now; gestureAction(name); }
 }
-function gestureAction(name){
+// quick laptop commands from a gesture: no chat bubble, no AI (July's quick commands handle these instantly)
+function quietDo(text){ api("/api/chat", {text}).catch(() => {}); }
+function gestureAction(name, dir){
   const approving = $("#overlay").classList.contains("show");
-  dbg("gesture: " + name);
+  dbg("gesture: " + name + (dir ? " " + dir : ""));
   if (name === "Thumb_Up" && approving){ hint("👍 APPROVED"); return decide(true); }
   if (name === "Thumb_Down" && approving){ hint("👎 DENIED"); return decide(false); }
-  if (name === "Swipe"){ hint("👋 DISMISSED"); speechSynthesis.cancel(); setState("idle"); $("#toasts").innerHTML = ""; return; }
+  if (name === "Swipe"){
+    const talking = speechSynthesis.speaking || orb.state === "speaking" || $("#toasts").children.length;
+    if (talking){ hint("👋 DISMISSED"); speechSynthesis.cancel(); setState("idle"); $("#toasts").innerHTML = ""; return; }
+    if (dir === "Right"){ hint("⏭ NEXT SONG"); return quietDo("next song"); }    // swipe right = next song
+    hint("⏮ PREVIOUS SONG"); return quietDo("previous song");                  // swipe left = previous song
+  }
+  if (name === "Thumb_Up"){ hint("⏯ PLAY / PAUSE"); return quietDo("pause the music"); }
+  if (name === "Thumb_Down"){ hint("🔉 VOLUME DOWN"); return quietDo("volume down"); }
   if (name === "Closed_Fist"){ hint("✊ STOP"); speechSynthesis.cancel(); setState("idle"); return; }
   if (name === "Open_Palm" && !busy && orb.state !== "speaking"){ hint("✋ LISTENING"); galaxy.shoot(); armed = true; speak("Yes?"); return; }
   if (name === "Victory"){ hint("✌ SCREENSHOT"); return send("take a screenshot"); }
-  if (name === "Pointing_Up"){ hint("☝ VOLUME UP"); return send("volume up"); }
+  if (name === "Pointing_Up"){ hint("🔊 VOLUME UP"); return quietDo("volume up"); }
 }
 
 /* ---------- side rails: every panel sits behind an icon; hover, click or pinch to open its drawer ---------- */
@@ -1160,8 +1169,9 @@ async function cameraQuality(hi){   // sharper, faster frames while pointing; ba
   const tr = motion.stream && motion.stream.getVideoTracks()[0]; if (!tr || !tr.applyConstraints) return;
   try { await tr.applyConstraints(hi ? {width: {ideal: 640}, height: {ideal: 480}, frameRate: {ideal: 30}} : {width: {ideal: 320}, height: {ideal: 240}}); } catch (e){}
 }
-let HANDMODE = localStorage.getItem("july.handmode") === "pointer" ? "pointer" : "gesture";
+let HANDMODE = "pointer";          // hand control is pointer only: the cursor follows your hand, pinch to click
 function setHandMode(m, announce){
+  m = "pointer";
   const was = HANDMODE; HANDMODE = m; localStorage.setItem("july.handmode", m);
   if (FEAT.gestures){ clearInterval(gTimer); gTimer = setInterval(gestureTick, m === "pointer" ? 15 : 110); chip("gestChip", true, m === "pointer" ? "POINTER" : "GESTURE"); cameraQuality(m === "pointer"); }
   if (m !== "pointer") handNav(null);
@@ -1316,7 +1326,8 @@ function studyTick(){
     const brk = study.round % 4 === 0 ? 15 : 5;
     study.phase = "break"; study.end = Date.now() + brk * 60000; orb.pulse(4);
     api("/api/chat", {text: "pause the music"}).catch(() => {});
-    sayLine(`Time's up! Great work. Take a ${brk} minute break.`);
+    sayLine(`Time's up! Great work. Take a ${brk} minute break. Here's a quick question.`)
+      .then(() => sleep(800)).then(() => study && study.phase === "break" && !busy && send("quiz me on my notes", true));
   } else {
     study.phase = "focus"; study.round++; study.end = Date.now() + study.focus * 60000; orb.pulse(4);
     api("/api/chat", {text: "resume the music"}).catch(() => {});
@@ -1339,12 +1350,12 @@ function featureCommand(t){
   }
   if (/\b(pointer|cursor|mouse|pinch|gesture) mode\b/.test(t) && t.split(" ").length <= 5){
     const m = /gesture mode/.test(t) ? "gesture" : "pointer";
-    (FEAT.gestures ? Promise.resolve(true) : gesturesOn()).then(ok => ok && (setHandMode(m, true), sayLine(m === "pointer" ? "Pointer mode. Pinch to click." : "Gesture mode.")));
+    (FEAT.gestures ? Promise.resolve(true) : gesturesOn()).then(ok => ok && (setHandMode("pointer", true), sayLine("Pointer on. Pinch to click.")));
     return true;
   }
   if (/\b(gestures?|hand tracking|hand control)\b/.test(t) && t.split(" ").length <= 5){
-    if (on) gesturesOn().then(ok => ok && sayLine(HANDMODE === "pointer" ? "Pointer mode on. Point with your hand and pinch to click. Show me the rock sign to switch to gestures." : "Hand gestures on. Open palm to talk, thumbs up to approve, fist to stop. Show me the rock sign for pointer mode."));
-    else { gesturesOff(); sayLine("Hand gestures off."); }
+    if (on) gesturesOn().then(ok => ok && sayLine("Pointer on. Point with your hand and pinch to click."));
+    else { gesturesOff(); sayLine("Pointer off."); }
     return true;
   }
   if (/^(learn|remember|scan|register|save) my face$/.test(t)){ learnFace(); return true; }
@@ -1361,6 +1372,11 @@ function featureCommand(t){
   if (/^(music )?(visuali[sz]er|dance mode|dance)( mode)?( on| off)?$/.test(t)){
     on ? vizOn(30) : vizOff(); sayLine(on ? "Visualizer on. Play something!" : "Visualizer off."); return true;
   }
+  if (/\b(walk[- ]?away|auto[- ]?lock|lock (it |my (pc|laptop|computer) )?when i (leave|walk away|go))\b/.test(t) && t.split(" ").length <= 9){
+    if (on) walkLockOn().then(ok => ok && sayLine("Walk-away lock on. If you leave for 30 seconds, I'll lock your laptop."));
+    else { walkLockOff(); sayLine("Walk-away lock off."); }
+    return true;
+  }
   let m = t.match(/^(?:start )?(?:study|focus|pomodoro)(?: mode)?(?: for)?(?: (\d{1,3}))?(?: min(?:ute)?s?)?$/);
   if (m && on){ studyStart(Math.max(1, Math.min(180, +(m[1] || 25)))); return true; }
   if (/^(stop|end|quit|exit|cancel) (study(ing)?|focus|pomodoro)( mode)?$|^(study|focus) mode off$/.test(t)){ study ? studyStop() : sayLine("Study mode isn't on."); return true; }
@@ -1368,17 +1384,44 @@ function featureCommand(t){
   return false;
 }
 
+/* ---------- 🚶 walk-away lock: no face on camera + no typing/mouse for 30 s -> lock Windows ---------- */
+const WALK_AFTER = 30000;
+let walkTimer = null, faceLast = 0;
+async function walkLockOn(){
+  if (!await ensureCamera() || !await loadFace()) return false;
+  FEAT.walkLock = true; faceLast = Date.now(); localStorage.setItem("july.walklock", "1");
+  clearInterval(walkTimer); walkTimer = setInterval(walkTick, 2000); chip("walkChip", true, "ON");
+  return true;
+}
+function walkLockOff(){ clearInterval(walkTimer); walkTimer = null; FEAT.walkLock = false; localStorage.removeItem("july.walklock"); chip("walkChip", false, "OFF"); }
+async function walkTick(){
+  if (!faceapi || !motion.on || motion.video.readyState < 2) return;
+  const now = Date.now();
+  // you're clearly here: typing, using the mouse, talking to July, scanning
+  if (now - lastInput < WALK_AFTER || busy || orb.state !== "idle" || window.XRAY_OPEN || now - lastHeard < 15000){ faceLast = Math.max(faceLast, now - 1); return; }
+  let d; try { d = await faceapi.detectAllFaces(motion.video, new faceapi.TinyFaceDetectorOptions({inputSize: 224, scoreThreshold: 0.4})); } catch (e){ return; }
+  if (d.length){ faceLast = now; return; }
+  if (now - faceLast > WALK_AFTER){
+    faceLast = now + 60000;            // don't lock again for a minute
+    hint("🔒 LOCKING"); addMsg("sys", "YOU WALKED AWAY — LAPTOP LOCKED");
+    quietDo("lock my pc");
+  }
+}
+
 /* ---------- top-bar chips + restore after restart ---------- */
 document.querySelector(".chips").insertAdjacentHTML("beforeend",
-  '<div class="chip motion" id="gestChip" title="Hand gestures">GESTURES <b>OFF</b></div>' +
-  '<div class="chip motion" id="faceChip" title="Face lock">FACE LOCK <b>OFF</b></div>');
-$("#gestChip").onclick = () => !FEAT.gestures ? (setHandMode("gesture"), gesturesOn()) : HANDMODE === "gesture" ? setHandMode("pointer", true) : gesturesOff();   // OFF -> GESTURE -> POINTER -> OFF
+  '<div class="chip motion" id="gestChip" title="Hand pointer: point to move, pinch to click">HAND POINTER <b>OFF</b></div>' +
+  '<div class="chip motion" id="faceChip" title="Face lock">FACE LOCK <b>OFF</b></div>' +
+  '<div class="chip motion" id="walkChip" title="Lock the laptop when you walk away">WALK LOCK <b>OFF</b></div>');
+$("#walkChip").onclick = () => FEAT.walkLock ? walkLockOff() : walkLockOn();
+$("#gestChip").onclick = () => FEAT.gestures ? gesturesOff() : gesturesOn();   // OFF <-> POINTER
 $("#faceChip").onclick = () => FEAT.faceLock ? faceLockOff() : faceLockOn();
 $(".core").insertAdjacentHTML("beforeend", '<div class="studybox" id="studybox"><div class="lb" id="studyLabel">FOCUS</div><div class="tm" id="studyTime">25:00</div></div>');
 document.body.insertAdjacentHTML("beforeend", '<div class="lockscreen"><div>🔒<br>LOCKED<br><small>UNKNOWN USER · ONLY ' + esc(NAME.toUpperCase()) + ' CAN UNLOCK</small></div></div>');
 setTimeout(() => {
   if (localStorage.getItem("july.gestures")) gesturesOn();
   if (localStorage.getItem("july.facelock")) faceLockOn();
+  if (localStorage.getItem("july.walklock")) walkLockOn();
 }, 3500);
 
 /* ---------------- boot screen + panel effects ---------------- */
@@ -1510,13 +1553,13 @@ function localCommand(text, how = ""){
   const t = text.toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim(), words = t.split(" ").length;
   const say = line => { addMsg("j", esc(line)); if (voiceOn) speak(line); };
   if (featureCommand(t)) return true;
-  if (words <= 12 && /(scan|check|look at|count).*(food|meal|plate|snack|breakfast|lunch|dinner)|how many calories (is|are|in) (this|these|that)/.test(t)){
+  if (words <= 12 && /\b(scan|check|look at|count)\b.*\b(food|meal|plate|snack|breakfast|lunch|dinner)\b|\bhow many calories (is|are|in) (this|these|that)\b/.test(t)){
     scanFood(); return true;
   }
-  if (words <= 10 && /(learn|remember|save|record|train( on)?|set ?up|recogni[sz]e).*(my )?voice|voice (lock|id) (on|setup|set up)/.test(t)){ learnVoice(); return true; }
-  if (words <= 10 && /(forget|delete|remove|reset).*my voice|(turn off|disable|stop) (the )?voice (lock|id)/.test(t)){
+  if (words <= 10 && /\b(learn|remember|save|record|train( on)?|set ?up|recogni[sz]e)\b.*\b(my )?voice\b|\bvoice (lock|id) (on|setup|set up)\b/.test(t)){ learnVoice(); return true; }
+  if (words <= 10 && /\b(forget|delete|remove|reset)\b.*\bmy voice\b|\b(turn off|disable|stop) (the )?voice (lock|id)\b/.test(t)){
     api("/api/voice/forget", {}).then(() => { VLOCK = false; say("Done. I've forgotten your voice, so I'll answer anyone again."); }); return true; }
-  if (words <= 12 && window.XRAY && XRAY.command(t)) return true;   // 🔬 "scan this", "what is this", and the commands inside the scan
+  if (window.XRAY && (words <= 12 || (XRAY.isOpen() && words <= 30)) && XRAY.command(t)) return true;   // 🔬 "scan this", "what is this", and the commands inside the scan
   if (words <= 6 && !/^open /.test(t) && !/hand/.test(t) && /\b(motion|camera|sensor|tracking)\b/.test(t)){
     if (/\b(off|stop|disable|deactivate|disarm|close)\b/.test(t)){ motion.stop(); say("Motion sensor off."); }
     else { motion.start(); say("Motion sensor on. I can see you now, " + NAME + "."); }
@@ -1650,7 +1693,14 @@ function checkEars(){
   }).catch(() => { earsKnown = true; });
 }
 checkEars(); setInterval(checkEars, 10000);      // switches over by itself if July's listener starts or stops
-const listenNext = (follow = true, wait = 4.5) => api("/api/voice/listen", {follow, wait}).catch(() => {});
+const listenNext = (follow = true, wait = 4.5) => api("/api/voice/listen", {follow, wait})
+  .then(r => { if (!r.ok) dbg("july couldn't listen right then"); }).catch(() => {});
+// what July heard never gets dropped just because the page is still finishing something
+async function sendWhenFree(text, how){
+  for (let i = 0; i < 40 && (busy || document.body.classList.contains("locked")); i++) await sleep(250);
+  if (busy) dbg("still busy, dropped: " + text);
+  send(text, true, how);
+}
 async function ownerSpeaking(){
   // always ask July (the lock may have been switched on from the Island after this page opened)
   try {
@@ -1666,7 +1716,7 @@ function heardVoice(fin, m){
   if (m){ ownerSpeaking().then(ok => { if (!ok) return; galaxy.shoot();
     if (m[1].trim()) { armed = false; send(m[1], true); } else { armed = true; speak("Yes?"); } }); }
   else if (armed || Date.now() < followUntil){ armed = false; followUntil = 0; ownerSpeaking().then(ok => ok && send(fin, true, "follow")); }   // follow-up: no need to say "July" again
-  else if (fin.split(" ").length <= 4 && /motion/i.test(fin)) ownerSpeaking().then(ok => ok && send(fin, true));   // "motion on" works without "July"
+  else if (fin.split(" ").length <= 4 && /\bmotion\b/i.test(fin)) ownerSpeaking().then(ok => ok && send(fin, true));   // "motion on" works without "July"
   else $("#interim").textContent = `HEARD “${fin}” — START WITH “JULY …”`;
 }
 async function learnVoice(){
@@ -1890,8 +1940,8 @@ setInterval(async () => {
     if (!x || !x.t || enrolling) continue;
     if (x.t === "listening"){ speechSynthesis.cancel(); setState("listening"); $("#interim").textContent = x.follow ? "LISTENING…" : "YES? I'M LISTENING…"; if (!x.follow) galaxy.shoot(); }
     else if (x.t === "thinking"){ if (!busy) setState("thinking"); }
-    else if (x.t === "heard"){ $("#interim").textContent = ""; dbg("heard: " + x.text); send(x.text, true, x.follow ? "follow" : ""); }
-    else if (x.t === "yes"){ if (voiceOn) speak("Yes?").then(() => listenNext(false, 6)); else listenNext(false, 6); }
+    else if (x.t === "heard"){ $("#interim").textContent = ""; dbg("heard: " + x.text); sendWhenFree(x.text, x.follow ? "follow" : ""); }
+    else if (x.t === "yes"){ const go = () => listenNext(false, 6); if (voiceOn) speak("Yes?").then(go, go); else setTimeout(go, 300); }
     else if (x.t === "mic"){ addMsg("sys", esc(x.text.toUpperCase())); }
     else if (x.t === "locked"){ $("#interim").textContent = "🔒 NOT YOUR VOICE — IGNORED"; setState("idle"); }
     else if (x.t === "idle"){ if (!busy && orb.state !== "speaking") setState("idle"); $("#interim").textContent = EARS ? "LISTENING — SAY “JULY …”" : ""; }

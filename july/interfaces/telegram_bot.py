@@ -9,7 +9,7 @@ from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, Con
 
 from .. import brain as brain_mod, safety
 from ..config import Config
-from ..scheduler import Scheduler, telegram_send
+from ..scheduler import Scheduler, telegram_owners, telegram_send, telegram_try_pair
 
 logging.basicConfig(level=logging.WARNING)
 B = None
@@ -17,15 +17,21 @@ _whisper = None
 
 
 def allowed(update: Update):
-    return str(update.effective_user.id) in Config.TELEGRAM_ALLOWED_USER_IDS
+    return str(update.effective_user.id) in telegram_owners()
 
 
 async def guard(update: Update):
     if allowed(update):
         return True
-    await update.effective_message.reply_text(
-        f"Not authorized. Your Telegram user id is {update.effective_user.id} — "
-        "add it to TELEGRAM_ALLOWED_USER_IDS in .env and restart July.")
+    msg = update.effective_message
+    if msg and msg.text and await asyncio.to_thread(telegram_try_pair, update.effective_user.id, msg.text):
+        await msg.reply_text("✅ Connected! This phone can talk to July now. Try: what's on my calendar today?")
+        from .. import island
+        if island.current:
+            island.current.island.add_drip("📱  Your phone is connected to July.", (61, 255, 168))
+        return False
+    await msg.reply_text("This is a private assistant. To connect your phone, say “July, connect my phone” "
+                         "on your laptop and send me the 6-digit code it shows.")
     return False
 
 

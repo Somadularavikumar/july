@@ -49,6 +49,8 @@ How you work:
   `nutrition_summary`, `set_calorie_goal`, `delete_meal`. Photo scan is "July, scan my food" (camera).
 - Quiz mode: when asked to quiz/test {name}, ask ONE question at a time, wait for the answer, say right/wrong with a
   one-line explanation, keep score, and end each turn with the next question. Use notes/Canvas/research for material.
+  "quiz me on my notes" (sent during a study break): call `search_notes` and ask ONE short question from a recent
+  note; if there are no notes, ask what they're studying and quiz on that.
 {personality}
 What you know about {name}:
 {memories}
@@ -182,20 +184,42 @@ class GeminiBrain:
             from google.genai import types
             # 12s per try, no SDK retries: if a model is busy, move on to the next one fast
             client = genai.Client(api_key=Config.GEMINI_API_KEY, http_options=types.HttpOptions(
-                timeout=12_000, retry_options=types.HttpRetryOptions(attempts=1)))
+                timeout=10_000, retry_options=types.HttpRetryOptions(attempts=1)))
         self.client = client
 
     COOLDOWN = 300  # seconds to skip a model after it was busy / out of quota
+
+    def _fast(self, model, config):
+        """Speed: Gemini's default "thinking" made simple answers take ~14 s instead of ~2 s. Ask each model for
+        no thinking; models that can't switch it off get the lowest level (remembered per model)."""
+        if config is None or getattr(config, "thinking_config", None) is not None:
+            return config                            # the caller chose its own thinking setting
+        from google.genai import types
+        low = self._think.get(model) == "low"
+        return config.model_copy(update={"thinking_config": types.ThinkingConfig(thinking_level="low") if low
+                                         else types.ThinkingConfig(thinking_budget=0)})
 
     def _generate(self, contents, config):
         import time
         last = None
         if not hasattr(self, "_skip_until"):
             self._skip_until = {}
+        if not hasattr(self, "_think"):
+            self._think = {}
         models = [m for m in Config.GEMINI_MODELS if self._skip_until.get(m, 0) <= time.time()]
         for model in models or Config.GEMINI_MODELS:  # if all are cooling down, try them all anyway
             try:
-                return self.client.models.generate_content(model=model, contents=contents, config=config)
+                try:
+                    return self.client.models.generate_content(model=model, contents=contents,
+                                                               config=self._fast(model, config))
+                except Exception as e:
+                    # this model can't turn thinking off: use its lowest level instead (and remember that)
+                    if "invalid_argument" in str(e).lower() and self._think.get(model) != "low" and \
+                            getattr(config, "thinking_config", None) is None:
+                        self._think[model] = "low"
+                        return self.client.models.generate_content(model=model, contents=contents,
+                                                                   config=self._fast(model, config))
+                    raise
             except Exception as e:  # 429 = quota used up, 404 = model not available; try the next one
                 msg = str(e)
                 if any(s in msg.lower() for s in ("429", "resource_exhausted", "404", "not_found", "503", "unavailable",

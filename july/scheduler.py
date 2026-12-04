@@ -11,11 +11,43 @@ from .config import Config
 from .tools.core import due_reminders
 
 
+def telegram_owners():
+    """Telegram accounts allowed to use July: from .env, plus the phone you paired with a code."""
+    paired = db.kv_get("telegram_owner")
+    return list(dict.fromkeys(Config.TELEGRAM_ALLOWED_USER_IDS + ([str(paired)] if paired else [])))
+
+
+def telegram_pair_code():
+    """"July, connect my phone": a one-time 6-digit code you send to your bot (good for 10 minutes)."""
+    import secrets
+    code = f"{secrets.randbelow(900000) + 100000}"
+    db.kv_set("telegram_code", code)
+    db.kv_set("telegram_code_until", time.time() + 600)
+    db.kv_set("telegram_code_tries", 0)
+    return code
+
+
+def telegram_try_pair(user_id, text):
+    """True if this message is the current pairing code (then this Telegram account becomes yours)."""
+    code = db.kv_get("telegram_code")
+    if not code or time.time() > float(db.kv_get("telegram_code_until", 0) or 0):
+        return False
+    if "".join(ch for ch in str(text) if ch.isdigit()) == str(code) and len(str(text).strip()) <= 12:
+        db.kv_set("telegram_owner", str(user_id))
+        db.kv_set("telegram_code", "")
+        return True
+    tries = int(db.kv_get("telegram_code_tries", 0) or 0) + 1
+    db.kv_set("telegram_code_tries", tries)
+    if tries >= 5:                       # too many wrong codes: make a new one
+        db.kv_set("telegram_code", "")
+    return False
+
+
 def telegram_send(text, chat_id=None, reply_markup=None):
     """Plain HTTPS call to the Telegram Bot API (works from any thread)."""
     if not Config.TELEGRAM_BOT_TOKEN:
         return
-    targets = [chat_id] if chat_id else Config.TELEGRAM_ALLOWED_USER_IDS
+    targets = [chat_id] if chat_id else telegram_owners()
     for t in targets:
         payload = {"chat_id": t, "text": text[:4000]}
         if reply_markup:

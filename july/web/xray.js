@@ -139,7 +139,7 @@ function buildDom(){
   addEventListener("pointerup", () => { if (!XR.open || !XR.mouseDrag) return; XR.mouseDrag = null; pinchUp(); });
   cv.addEventListener("dblclick", () => { const p = pick(); if (p && p.mode === "docked") expand(p); });
   cv.addEventListener("wheel", e => { XR.explodeT = clamp(XR.explodeT - e.deltaY * .0015); XR.voiceExplode = XR.explodeT; }, { passive: true });
-  addEventListener("keydown", e => { if (XR.open && e.key === "Escape"){ XR.expanded ? closePanel() : close(); } });
+  addEventListener("keydown", e => { if (XR.open && e.key === "Escape"){ (XR.expanded || XR.diag) ? closePanel() : close(); } });
   addEventListener("resize", resize);
 }
 const $x = s => XR.el.querySelector(s);
@@ -189,7 +189,7 @@ function loadHands(){
 }
 
 /* ---------------- 3D scene ---------------- */
-let renderer, scene, camera, root, shellGroup, partsGroup, raycaster, AMBER;
+let renderer, scene, camera, root, shellGroup, partsGroup, raycaster, AMBER, FAULT;
 const SAFE = `vec3 safeN(vec3 v){ float l = length(v); return l > 1e-6 ? v / l : vec3(0., 0., 1.); }
   vec4 finite(vec4 c){ return (any(isnan(c)) || any(isinf(c))) ? vec4(0.) : min(c, vec4(8.)); }
   `;
@@ -248,7 +248,7 @@ function initGL(fx){
   const cv = $x("canvas.gl");
   renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true, premultipliedAlpha: true });
   renderer.setPixelRatio(Math.min(1.5, devicePixelRatio)); renderer.setClearColor(0x000000, 0);
-  scene = new THREE.Scene(); AMBER = new THREE.Color(0xffc35a);
+  scene = new THREE.Scene(); AMBER = new THREE.Color(0xffc35a); FAULT = new THREE.Color(0xff5a5a);
   camera = new THREE.PerspectiveCamera(40, 1, .1, 100); camera.position.set(0, .2, 7.2); camera.lookAt(0, 0, 0);
   root = new THREE.Group(); scene.add(root);
   shellGroup = new THREE.Group(); partsGroup = new THREE.Group(); root.add(shellGroup, partsGroup);
@@ -300,7 +300,7 @@ function edgeLines(geo, color, opacity){
 function disposeTree(o){ o.traverse(n => { if (n.geometry) n.geometry.dispose(); const m = n.material; if (m){ (Array.isArray(m) ? m : [m]).forEach(mm => { if (mm.uniforms && mm.uniforms.map && mm.uniforms.map.value) mm.uniforms.map.value.dispose(); mm.dispose(); }); } }); }
 function clearModel(){
   XR.parts.forEach(p => { if (p.g.parent) p.g.parent.remove(p.g); disposeTree(p.g); p.label.remove(); if (p.card) p.card.remove(); });
-  XR.parts = []; XR.expanded = null; XR.grab = null; XR.hover = null; XR.pending = null;
+  XR.parts = []; XR.expanded = null; XR.grab = null; XR.hover = null; XR.pending = null; XR.show = null; XR.diag = false;
   if (XR.svgL){ XR._ld = XR._hd = null; [XR.svgL, XR.svgH, XR.svgD].forEach(e => e.setAttribute("d", "")); }
   if (shellGroup){ shellGroup.children.slice().forEach(c => { shellGroup.remove(c); disposeTree(c); }); }
   $x("#xrPanel").classList.remove("on"); XR.obj = null; XR.dims = null;
@@ -461,7 +461,7 @@ function partsReady(r, deep){
   if (deep) hint("🔬 DETAILED TEARDOWN");
 }
 function applyPending(){
-  if (!XR.pending || XR.grab || XR.expanded || XR.parts.some(p => p.mode !== "model")) return;
+  if (!XR.pending || XR.grab || XR.expanded || XR.show || XR.parts.some(p => p.mode !== "model")) return;
   const dp = XR.pending; XR.pending = null; buildParts(dp.parts); partsReady(dp, true);
 }
 
@@ -558,12 +558,14 @@ function renderPanel(p, fresh){
 function speakPart(p){ const i = p.info; if (i && !i.error && voiceOn) speak(`${i.title}. ${i.what}`); }
 function closePanel(){
   const p = XR.expanded; XR.expanded = null; $x("#xrPanel").classList.remove("on");
+  if (XR.diag){ XR.diag = false; XR.show = null; }
   if (p){ p.mode = "docked"; p.scaleT = fit(p, 1.5, 1.0); const c = document.createElement("div"); c.className = "xrCard"; p.card = c; $x("#xrLabels").appendChild(c); fillCard(p); }
   try { speechSynthesis.cancel(); } catch (e){}
 }
 
 /* ---------------- hands ---------------- */
-function openness(lm){ const s = d3(lm[0], lm[9]) || .1; return [8, 12, 16, 20].reduce((a, i) => a + d3(lm[0], lm[i]), 0) / 4 / s; }
+const d2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);   // flat distance: the camera's depth guess is too noisy
+function openness(lm){ const s = d2(lm[0], lm[9]) || .1; return [8, 12, 16, 20].reduce((a, i) => a + d2(lm[0], lm[i]), 0) / 4 / s; }
 const fx = oneEuro(1.0, .03), fy = oneEuro(1.0, .03);
 function mouseCursor(e){ XR.cur.x = e.clientX; XR.cur.y = e.clientY; XR.cur.src = "mouse"; XR.cur.on = true;
   const dr = XR.mouseDrag; if (dr && !XR.grab?.p){ if (Math.abs(e.clientX - dr.x) > 4) dr.moved = true; XR.yawT = dr.yaw + (e.clientX - dr.x) * .01; XR.auto = false; } }
@@ -572,15 +574,32 @@ function trackHands(now){
   if (!handsModel || v.readyState < 2 || v.currentTime === XR.lastVT) return;
   XR.lastVT = v.currentTime;
   let r; try { r = handsModel.detectForVideo(v, now); } catch (e){ return; }
+  handFrame(r, now);
+}
+function handFrame(r, now){
   const cv = $x("#xrCam canvas"), cx = cv.getContext("2d"); cx.clearRect(0, 0, cv.width, cv.height);
-  let L = null, R = null;
-  (r.landmarks || []).forEach((lm, i) => {
-    const hd = (r.handedness || r.handednesses || [])[i]; const label = hd && hd[0] ? hd[0].categoryName : "Right";
+  // which hand is which: the model's left/right label flickers, so also use where each hand was a moment ago
+  const hands = (r.landmarks || []).map((lm, i) => {
+    const hd = (r.handedness || r.handednesses || [])[i], label = hd && hd[0] ? hd[0].categoryName : "Right";
     let side = label === "Left" ? "R" : "L";            // the model assumes a mirrored image; webcams aren't
     if (XR.flip) side = side === "L" ? "R" : "L";
-    if (side === "L" && !L) L = lm; else if (side === "R" && !R) R = lm; else if (!L) L = lm; else R = lm;
-    cx.fillStyle = side === "L" ? "#ffb547" : "#3dffa8";
-    lm.forEach(p => { cx.beginPath(); cx.arc(p.x * cv.width, p.y * cv.height, 2.6, 0, 7); cx.fill(); });
+    return { lm, side, x: 1 - lm[0].x, y: lm[0].y };
+  });
+  const near = (h, k) => XR.hlast && XR.hlast[k] && now - XR.hlast[k].t < 400 && Math.hypot(h.x - XR.hlast[k].x, h.y - XR.hlast[k].y) < .14;
+  if (hands.length >= 2){
+    hands.sort((a, b) => a.x - b.x);                     // two hands: the one on the right of the screen is your right hand
+    hands[0].side = XR.flip ? "R" : "L"; hands[hands.length - 1].side = XR.flip ? "L" : "R";
+  } else if (hands.length === 1){
+    const h = hands[0];
+    if (near(h, "R") && !near(h, "L")) h.side = "R"; else if (near(h, "L") && !near(h, "R")) h.side = "L";
+  }
+  XR.hlast = XR.hlast || {};
+  let L = null, R = null;
+  hands.forEach(h => {
+    if (h.side === "L" && !L) L = h.lm; else if (h.side === "R" && !R) R = h.lm;
+    XR.hlast[h.side] = { x: h.x, y: h.y, t: now };
+    cx.fillStyle = h.side === "L" ? "#ffb547" : "#3dffa8";
+    h.lm.forEach(p => { cx.beginPath(); cx.arc(p.x * cv.width, p.y * cv.height, 2.6, 0, 7); cx.fill(); });
   });
   // LEFT: openness = explode, sideways movement = turn
   if (L){
@@ -590,18 +609,29 @@ function trackHands(now){
     if (!XR.left){ XR.left = { x0: x, yaw0: XR.yawT }; XR.auto = false; }
     XR.yawT = XR.left.yaw0 + (x - XR.left.x0) * 5.5;
   } else XR.left = null;
-  // RIGHT: pinch point drives the cursor; pinch to grab
+  // RIGHT: the index knuckle drives the cursor (it stays put when you pinch, unlike the fingertips); pinch to grab
   if (R){
-    const mx = 1 - (R[4].x + R[8].x) / 2, my = (R[4].y + R[8].y) / 2;
-    const gx = clamp((mx - .3) / .55), gy = clamp((my - .12) / .62);
-    XR.cur.x = fx(gx * innerWidth, now); XR.cur.y = fy(gy * innerHeight, now); XR.cur.src = "hand"; XR.cur.on = true; XR.cur.seen = now;
-    const pd = d3(R[4], R[8]) / (d3(R[0], R[5]) || .1);
-    if (!XR.pinch){ XR.pc = pd < .32 ? XR.pc + 1 : 0; if (XR.pc >= 2){ XR.pinch = true; XR.po = 0; pinchDown(); } }
-    else { XR.po = pd > .48 ? XR.po + 1 : 0; if (XR.po >= 2){ XR.pinch = false; pinchUp(); } }
+    const c = (typeof NAV !== "undefined" && NAV.center) || { x: .5, y: .45 }, reach = (typeof REACH !== "undefined" && REACH) || { w: .46, h: .4 };
+    const ax = 1 - R[5].x, ay = R[5].y;
+    const gx = clamp((ax - c.x) / reach.w + .5), gy = clamp((ay - c.y) / reach.h + .5);
+    let px = fx(gx * innerWidth, now), py = fy(gy * innerHeight, now);
+    if (!XR.cur.on || XR.cur.src !== "hand" || XR.hx === undefined){ XR.hx = px; XR.hy = py; }
+    const dx = px - XR.hx, dy = py - XR.hy, dd = Math.hypot(dx, dy), DZ = 3;         // tiny tremors don't move it
+    if (dd > DZ){ XR.hx += dx * (1 - DZ / dd); XR.hy += dy * (1 - DZ / dd); }
+    XR.hist = (XR.hist || []).filter(h => now - h[0] < 160); XR.hist.push([now, XR.hx, XR.hy]);
+    if (!(XR.freeze > now)){ XR.cur.x = XR.hx; XR.cur.y = XR.hy; }
+    XR.cur.src = "hand"; XR.cur.on = true; XR.cur.seen = now;
+    // pinch: thumb tip to index tip, flat (depth is noisy), compared with the size of your palm
+    const palm = Math.max(d2(R[0], R[5]), d2(R[5], R[17]), .02), pd = d2(R[4], R[8]) / palm;
+    if (!XR.pinch){ XR.pc = pd < .3 ? XR.pc + 1 : 0;
+      if (XR.pc >= 2){
+        const h = XR.hist[0]; if (h){ XR.cur.x = h[1]; XR.cur.y = h[2]; }          // grab what was under the cursor before the fingers closed
+        XR.freeze = now + 160; XR.pinch = true; XR.po = 0; pinchDown(); } }
+    else { XR.po = pd > .5 ? XR.po + 1 : 0; if (XR.po >= 3){ XR.pinch = false; pinchUp(); } }
     // a fist closes the big card
-    if (XR.expanded && openness(R) < 1.12){ if (++XR.fist > 8){ XR.fist = 0; closePanel(); } } else XR.fist = 0;
+    if ((XR.expanded || XR.diag) && openness(R) < 1.12){ if (++XR.fist > 8){ XR.fist = 0; closePanel(); } } else XR.fist = 0;
   } else if (XR.cur.src === "hand" && now - XR.cur.seen > 400){
-    XR.cur.on = false; if (XR.pinch){ XR.pinch = false; pinchUp(); } fx.reset(); fy.reset();
+    XR.cur.on = false; if (XR.pinch){ XR.pinch = false; pinchUp(); } fx.reset(); fy.reset(); XR.hx = undefined; XR.hist = [];
   }
 }
 
@@ -646,15 +676,20 @@ function loop(now){
   const hov = (XR.grab && XR.grab.p) || (XR.cur.on ? pick() : null);
   if (hov !== XR.hover){ XR.hover = hov; }
   $x("#xrCursor").classList.toggle("hov", !!hov && !XR.pinch); $x("#xrCursor").classList.toggle("pin", XR.pinch);
-  const inside = .25 + ex * .75;
+  const inside = .25 + ex * .75, sh = XR.show;
   XR.parts.forEach(p => {
     const appear = clamp((now - p.born) / 500);
+    const marked = !!sh && (p === sh.cur || sh.hi.has(p));
     p.solid.material.uniforms.time.value = t;
-    p.solid.material.uniforms.hi.value += (((p === hov) ? 1 : 0) - p.solid.material.uniforms.hi.value) * k;
+    p.solid.material.uniforms.hi.value += ((p === hov ? 1 : marked ? .55 : 0) - p.solid.material.uniforms.hi.value) * k;   // marked parts glow softly (bloom turns full glow into a white blob)
     let op = 1, sc = p.scaleT;
     if (p.mode === "model"){
-      const target = _v().copy(p.home).addScaledVector(p.spread, ex * 1.3);
+      // build mode: parts wait outside and fly into place one by one; diagnosis: everything open, suspects lit up
+      const e2 = sh && sh.kind === "build" ? (sh.built.has(p) ? 0 : 1) : ex;
+      const target = _v().copy(p.home).addScaledVector(p.spread, e2 * 1.3);
       p.g.position.lerp(target, k); op = inside * dim; p.g.rotation.set(0, 0, 0);
+      if (sh) op = marked ? .95 : sh.kind === "build" && sh.built.has(p) ? .8 : .2;
+      if (sh && sh.kind === "fault" && marked) sc *= 1 + .06 * Math.sin(t * 4);
     } else if (p.mode === "held"){
       p.g.position.lerp(cursorWorld(p.dist), 1 - Math.exp(-dt * 16)); p.g.rotation.y += dt * .8; op = 1.2;
     } else if (p.mode === "docked"){
@@ -665,12 +700,12 @@ function loop(now){
     }
     const s = p.g.scale.x + (sc * appear - p.g.scale.x) * k; p.g.scale.setScalar(Math.max(.001, s));
     p.solid.material.uniforms.opacity.value = op * appear * p.base; p.lines.material.opacity = Math.min(1, op * appear);
-    p.lines.material.color.copy(p.col).lerp(AMBER, p.solid.material.uniforms.hi.value);
+    p.lines.material.color.copy(p.col).lerp(sh && sh.kind === "fault" && marked ? FAULT : AMBER, p.solid.material.uniforms.hi.value);
     // labels
     const sp = toScreen(p.g, p.size.y * s * .5 + .05);
-    const show = p.mode === "model" && (ex > .5 || p === hov) && appear >= 1 && !XR.expanded;
-    p.label.style.opacity = show ? (p === hov ? 1 : clamp((ex - .5) * 3) * .9) : 0;
-    p.label.classList.toggle("hi", p === hov);
+    const show = p.mode === "model" && appear >= 1 && !XR.expanded && (sh ? marked || p === hov : (ex > .5 || p === hov));
+    p.label.style.opacity = show ? (p === hov || marked ? 1 : clamp((ex - .5) * 3) * .9) : 0;
+    p.label.classList.toggle("hi", p === hov || marked);
     p._lx = sp.x; p._ly = sp.y; p._ls = show;
     if (p.card){ const cp = toScreen(p.g); p.card.style.left = cp.x + "px"; p.card.style.top = cp.y + "px"; }
   });
@@ -699,6 +734,65 @@ function loop(now){
   });
   if (ld !== XR._ld || hd !== XR._hd){ XR._ld = ld; XR._hd = hd; XR.svgL.setAttribute("d", ld); XR.svgH.setAttribute("d", hd); XR.svgD.setAttribute("d", dd); }
   if (XR.composer) XR.composer.render(); else renderer.render(scene, camera);
+}
+
+/* ---------------- build mode + "what's wrong with it?" ---------------- */
+const partList = () => XR.parts.map(p => ({ id: p.d.id, name: p.d.name, role: p.d.role }));
+async function sayWait(line){
+  if (!line) return wait(900);
+  addMsg("j", esc(line)); const t0 = Date.now();
+  if (voiceOn){ try { await speak(line); } catch (e){} }
+  const least = 1400 + line.length * 40 - (Date.now() - t0);      // time to read it when the voice is off
+  if (least > 0) await wait(least);
+}
+function clearStage(){ closePanel(); XR.parts.forEach(p => p.mode !== "model" && putBack(p)); }
+async function buildMode(){
+  if (!XR.parts.length || !XR.obj) return say("Give me a second, I'm still working out what's inside.");
+  clearStage();
+  const show = XR.show = { kind: "build", cur: null, hi: new Set(), built: new Set() };
+  XR.voiceExplode = 1; XR.auto = false; status("WORKING OUT HOW IT GOES TOGETHER", true); hint("🔧 BUILD MODE");
+  let r; try { r = await api("/api/xray/assembly", { name: XR.obj.name, parts: partList() }); } catch (e){ r = { error: "July isn't answering." }; }
+  if (XR.show !== show || !XR.open) return;
+  if (r.error || !r.steps || !r.steps.length){ XR.show = null; XR.voiceExplode = null; status(""); return say("I couldn't work out how it goes together right now."); }
+  await wait(700);
+  for (let i = 0; i < r.steps.length; i++){
+    const st = r.steps[i], p = XR.parts.find(q => q.d.id === st.id);
+    if (!p) continue;
+    show.cur = p; status(`STEP ${i + 1} OF ${r.steps.length} · ${p.d.name.toUpperCase()}`);
+    await sayWait(st.say || p.d.name + ".");
+    if (XR.show !== show || !XR.open) return;
+    show.built.add(p);                 // stays labelled while it flies into place
+    await wait(650);
+    if (XR.show !== show || !XR.open) return;
+  }
+  show.cur = null; XR.voiceExplode = 0; XR.auto = true; status("ASSEMBLED");
+  await sayWait(r.tip ? "All together. " + r.tip : "And that's how it all goes together.");
+  if (XR.show === show){ XR.show = null; XR.voiceExplode = null; }
+}
+async function diagnose(problem){
+  problem = (problem || "").replace(/\b(\w+) (s|t|re|ll|ve|d|m)\b/g, "$1'$2");      // "won t" -> "won't"
+  if (!XR.parts.length || !XR.obj) return say("Give me a second, I'm still working out what's inside.");
+  clearStage();
+  const show = XR.show = { kind: "fault", cur: null, hi: new Set(), built: new Set() };
+  XR.voiceExplode = 1; status("LOOKING FOR THE PROBLEM", true); hint("🩺 DIAGNOSING");
+  let r; try { r = await api("/api/xray/diagnose", { name: XR.obj.name, parts: partList(), scan: XR.obj.scan, problem }); } catch (e){ r = { error: "July isn't answering." }; }
+  if (XR.show !== show || !XR.open) return;
+  if (r.error){ XR.show = null; XR.voiceExplode = null; status(""); return say("I couldn't check that right now: " + r.error); }
+  const sus = (r.suspects || []).map(s => ({ ...s, p: XR.parts.find(q => q.d.id === s.id) })).filter(s => s.p);
+  sus.forEach(s => show.hi.add(s.p));
+  status(sus.length ? `${sus.length} LIKELY CAUSE${sus.length > 1 ? "S" : ""}` : "NO CLEAR CULPRIT");
+  const panel = $x("#xrPanel");
+  panel.innerHTML = `<span class="x">FIST OR ESC TO CLOSE</span>
+    <div class="k" style="color:#ff6b6b">DIAGNOSIS · ${esc(XR.obj.name.toUpperCase())}</div>
+    <h2>What's probably wrong<span class="est">ESTIMATED</span></h2><div class="sub">“${esc(r.problem)}”</div>
+    <p><b>MOST LIKELY</b>${esc(r.summary)}</p>
+    ${sus.length ? `<table>${sus.map(s => `<tr><td>${esc(s.p.d.name)}</td><td>${esc(s.why)}</td></tr>`).join("")}</table>` : ""}
+    ${r.checks && r.checks.length ? `<p><b>TRY THIS FIRST</b>${r.checks.map((c, i) => `${i + 1}. ${esc(c)}`).join("<br>")}</p>` : ""}
+    ${r.fix ? `<p><b>USUAL FIX</b>${esc(r.fix)}</p>` : ""}
+    ${r.safety ? `<p class="fact"><b>SAFETY</b>${esc(r.safety)}</p>` : ""}`;
+  panel.querySelector(".x").onclick = closePanel;
+  panel.classList.add("on"); XR.diag = true;
+  say(r.summary || "I couldn't pin it on one part. Have a look at the checks.");
 }
 
 /* ---------------- open / close / voice ---------------- */
@@ -731,7 +825,10 @@ function command(t){
   }
   if (/\b(close|exit|stop|quit|end|leave) (the )?(scan|x ?ray|hologram|scanner)\b|^(close|exit|done|that s all)$/.test(t)){ say("Closing the scan."); close(); return true; }
   if (/\b(scan again|rescan|re scan|new scan|scan (another|something else|this one)|next object)\b/.test(t)){ scan(); return true; }
-  if (/\b(close (the )?(card|panel|details)|go back)\b/.test(t)){ closePanel(); return true; }
+  if (/\b(close (the )?(card|panel|details|diagnosis)|go back)\b/.test(t)){ closePanel(); return true; }
+  if (/\b(stop|cancel|skip) (the )?(build(ing)?|assembly|steps|diagnos\w*)\b/.test(t)){ XR.show = null; XR.voiceExplode = null; closePanel(); status(""); return true; }
+  if (/\bhow (is|s|does|do|would) (it|this|that|you|i|they) (go together|get put together|put together|put it together|built|build it|assembled|assemble it|made)\b|\bshow me how (it s|it is|it goes|to|you|they)\b.*\b(together|built|build|assembled?|made)\b|\b(build|assembly) (mode|steps|order)\b|\bstep by step\b/.test(t)){ buildMode(); return true; }
+  if (/\b(what s|what is|whats) (wrong|broken|the problem)\b|\b(diagnose|troubleshoot)\b|\bwhy (is it|isn t it|won t it|doesn t it|does it|can t it|is this|isn t this|won t this|doesn t this)\b|\b(it s|it is|this is|it was) (broken|not working|dead|faulty)\b|\b(it|this) (won t|doesn t|isn t|can t|stopped|keeps|will not|does not)\b|\bnot working\b|\bstopped working\b/.test(t)){ diagnose(t); return true; }
   if (/\b(swap|switch|flip) (my )?hands\b/.test(t)){ XR.flip = !XR.flip; localStorage.setItem("july.xr.flip", XR.flip ? "1" : "0"); say("Okay, I swapped left and right."); return true; }
   if (/\b(explode|open it|open (it )?up|show (me )?(the )?inside|take it apart|break it (down|open)|exploded view)\b/.test(t)){ XR.voiceExplode = 1; hint("💥 EXPLODED VIEW"); return true; }
   if (/\b(close it|put it (back )?together|collapse|assemble|reassemble|put (them|it|everything) back)\b/.test(t)){
@@ -741,5 +838,5 @@ function command(t){
   if (m){ const p = findPart(m[1]); if (p){ if (p.mode === "model"){ scene.attach(p.g); p.mode = "docked"; p.dock.copy(p.g.position); } expand(p); return true; } }
   return false;
 }
-window.XRAY = { start, close, command, isOpen: () => XR.open, _state: XR, _t: { pickUp, dock, expand, putBack, closePanel } };
+window.XRAY = { start, close, command, isOpen: () => XR.open, _state: XR, _t: { pickUp, dock, expand, putBack, closePanel, buildMode, diagnose, handFrame } };
 if (/[?&]scan=1/.test(location.search)) setTimeout(start, /[?&]noboot/.test(location.search) ? 900 : 4200);

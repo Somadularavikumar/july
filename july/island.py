@@ -208,6 +208,13 @@ class Island:
     def start_music(self, title):
         self.call(self._music, title)
 
+    def stop_timer(self):
+        self.call(self._timer_off)
+
+    def _timer_off(self):
+        if self.timer and not self.timer["merge"]:
+            self.timer["merge"] = time.time()          # folds back into July without the "done" alarm
+
     def stop_music(self):
         self.call(self._music_off)
 
@@ -1010,6 +1017,7 @@ class Companion:
             self.listener.on_hint = self.on_hint
             self.listener.on_unhint = self.on_unhint
         self.peek_t = 0
+        self.study = None       # {"mins", "round", "phase": "focus"|"break"} while study mode is on
 
     # ---------- "Jul…" -> pop up straight away, confirm when the sentence ends ----------
     def on_hint(self):
@@ -1101,7 +1109,9 @@ class Companion:
 
     def dash_wake(self, after=None):
         if self.busy:
+            print("[dashboard] heard July, but I'm still busy with the last thing", flush=True)
             return
+        print("[dashboard] July -> listening", flush=True)
         self.busy = True
         self.wake_t = time.time()
         self.listener.heard_voice = None
@@ -1113,11 +1123,17 @@ class Companion:
 
     def dash_listen(self, follow=True, wait=4.5):
         """The dashboard asks for the next thing said (follow-up after an answer, or the mic button)."""
+        for _ in range(15):                          # the last step may be finishing up: wait a moment, don't drop it
+            if not self.busy:
+                break
+            time.sleep(.1)
         if self.busy or not self.dash:
+            print(f"[dashboard] can't listen now (busy={self.busy}, dashboard open={self.dash})", flush=True)
             return False
         self.busy = True
         self.wake_t = time.time()
         self.listener.heard_voice = None
+        print(f"[dashboard] listening for {'a follow-up' if follow else 'your command'}", flush=True)
         self._tell_dash("listening", follow=follow)
         self.listener.start_capture(lambda a: self.dash_process(a, follow=follow, offline=self.listener.heard_text), wait=wait)
         return True
@@ -1125,6 +1141,7 @@ class Companion:
     def dash_process(self, audio, follow=False, offline=None):
         try:
             if audio is None:
+                print("[dashboard] heard nothing after that", flush=True)
                 self._tell_dash("idle")
                 return
             self._tell_dash("thinking")
@@ -1146,6 +1163,7 @@ class Companion:
             text = re.sub(r"^(hey |ok |okay )?(july|julie)[,.!]?\s*", "", text.strip(), flags=re.I)
             text = re.sub(r",?\s*(july|julie)([.!?]?)$", lambda m: m.group(2), text, flags=re.I)
             if len(re.sub(r"[^a-z0-9]", "", text.lower())) < 2:
+                print(f"[dashboard] {'just July -> Yes?' if not follow else 'no words in the follow-up'}", flush=True)
                 self._tell_dash("yes" if not follow else "idle")      # just "July": she says "Yes?" and listens
                 return
             print(f"[dashboard] heard: {text}", flush=True)
@@ -1228,8 +1246,10 @@ class Companion:
                 parts.append(w)
         voice = li._mix([(v, secs * 100) for v, secs in parts]) if parts else None
         if voice is None:
-            print("[voice lock] couldn't measure the voice (no clear speech captured)", flush=True)
-            return False
+            # nothing clean enough to judge (very short, or the mic only caught part of it): same as a too-short
+            # command, let it through rather than ignore you
+            print("[voice lock] couldn't measure the voice (no clear speech captured) -> allowed", flush=True)
+            return True
         ok, _ = voiceprint.judge(voice)
         return ok is not False                       # too short to judge -> allowed; someone else -> ignored
 
@@ -1306,12 +1326,8 @@ class Companion:
                             "English, with normal punctuation. Typical requests: weather, timers, reminders, music, "
                             "emails, calendar, homework, opening apps or the dashboard. Reply with only the words. "
                             "If there is no clear speech, reply with nothing.")])]
-        try:   # no "thinking" for transcription: ~0.6 s instead of ~1.4 s
-            cfg = types.GenerateContentConfig(max_output_tokens=120, temperature=0,
-                                              thinking_config=types.ThinkingConfig(thinking_budget=0))
-            r = self.B._generate(contents, cfg)
-        except Exception:
-            r = self.B._generate(contents, types.GenerateContentConfig(max_output_tokens=120, temperature=0))
+        # the brain picks the fastest thinking setting each model allows (no thinking where possible)
+        r = self.B._generate(contents, types.GenerateContentConfig(max_output_tokens=120, temperature=0))
         return (r.text or "").strip().strip('"')
 
     # ---------- things the Island does itself ----------
@@ -1334,6 +1350,24 @@ class Companion:
             self.island.answer("VOICE LOCK", line, BLUE)
             self._say(line)
             self.island.idle()
+            return True
+        if re.search(r"\b(connect|pair|link|set ?up|hook up)\b.*\b(my )?(phone|telegram)\b", t) and len(t.split()) <= 8:
+            self.pair_phone()
+            return True
+        if re.fullmatch(r"(good )?morning( july)?|(give me |what'?s )?(my )?(morning )?briefing|brief me|"
+                        r"what'?s (on )?my (day|plan)( (look|looking) like)?( today)?|how does my day look", t):
+            self.briefing()
+            return True
+        m = re.fullmatch(r"(?:start |turn on |begin )?(?:study|focus|pomodoro)(?: mode)?(?: on)?(?: for)?"
+                         r"(?: (\d{1,3}|[a-z-]+) min(?:ute)?s?)?|(?:let'?s|i (?:want|need) to|help me) (?:study|focus)", t)
+        if m and not re.search(r"\b(off|stop|end)\b", t):
+            n = m.group(1)
+            n = (int(n) if n.isdigit() else WORDS.get(n, 25)) if n else 25
+            self.study_start(max(1, min(180, n)))
+            return True
+        if re.fullmatch(r"(stop|end|quit|exit|cancel|turn off) (the )?(study(ing)?|focus|pomodoro)( mode)?|"
+                        r"(study|focus) mode off|i'?m done studying", t):
+            self.study_stop()
             return True
         if is_scan(t):
             self.island.answer("X-RAY", "Opening the scanner. Hold it up to the camera.", BLUE)
@@ -1378,15 +1412,132 @@ class Companion:
         return False
 
     def timer_done(self):
+        if self.study:
+            return self._study_next()
         self.island.add_drip("⏰  Your timer is done!", GREEN)
         if not self.busy and not self.dash:
             self._say("Your timer is done!")
 
     def notify(self, text):
         """Reminders and other notifications from the scheduler."""
+        if text.startswith("☀️ Morning briefing"):
+            # made at BRIEFING_TIME: don't read it out loud (you might still be asleep), just leave a note
+            self.island.add_drip("☀️  Your morning briefing is ready. Say “Good morning, July”.", GOLD)
+            return
         self.island.add_drip(text.replace("\n", " ")[:120], AMBER)
-        if not self.busy and not self.dash:
+        quiet = self.study and self.study["phase"] == "focus" and not text.startswith("⏰")   # don't break your focus
+        if not self.busy and not self.dash and not quiet:
             threading.Thread(target=self._say, args=(spoken(text),), daemon=True).start()
+
+    # ---------- morning briefing: "Good morning, July" ----------
+    def briefing(self):
+        from .brain import BRIEFING_PROMPT
+        self.island.answer("GOOD MORNING", "Getting your day together…", GOLD, "happy")
+        self.island.think()
+        try:
+            reply = self.B.ask(BRIEFING_PROMPT + " Then add one last line that starts with SAY: and is a warm, natural "
+                               "2-3 sentence spoken version for the voice (no lists).", "briefing", save=False)
+        except Exception as e:
+            reply = f"SAY: Sorry, I couldn't get your briefing right now: {e}"
+        say = re.search(r"SAY:\s*(.+)", reply, re.S)
+        line = re.sub(r"\s+", " ", say.group(1)).strip() if say else spoken(reply)
+        body = reply[:say.start()] if say else reply
+        bullets = [re.sub(r"^[\s*•\-–]+|[*_#`]", "", b).strip() for b in body.splitlines()]
+        bullets = [b for b in bullets if len(b) > 3 and not b.lower().rstrip(":").endswith("briefing")]
+        self.island.answer("GOOD MORNING", line, GOLD, "happy")
+        for b in bullets[:6]:
+            self.island.add_drip(b[:120], GOLD)
+        from . import db
+        db.kv_set("briefing_heard", time.strftime("%Y-%m-%d"))
+        self._say(line)
+        time.sleep(.6)
+        self.island.idle()
+
+    # ---------- "July, connect my phone": pair Telegram with a one-time code ----------
+    def pair_phone(self):
+        if not Config.TELEGRAM_BOT_TOKEN:
+            line = "Your phone bot isn't set up yet. Follow the Telegram steps in the README, then restart me."
+            self.island.answer("PHONE", line, BLUE)
+            self._say(line)
+            time.sleep(.5)
+            self.island.idle()
+            return
+        from .scheduler import telegram_pair_code
+        code = telegram_pair_code()
+        self.island.answer("PHONE", f"Send this code to your July bot on Telegram:  {code}", BLUE, "happy")
+        self.island.add_drip(f"📱  Telegram code: {code}  (10 minutes)", BLUE)
+        self._say("Send the code on screen to your July bot on Telegram. It works for ten minutes.")
+        time.sleep(8)
+        self.island.idle()
+
+    # ---------- study mode: focus rounds with lofi, a quiz question in each break ----------
+    def study_start(self, mins=25):
+        from .tools import run_now
+        self.study = {"mins": mins, "round": 1, "phase": "focus"}
+        self.island.start_timer(mins * 60)
+        line = f"Study mode on. {mins} minutes of focus. I'll stay quiet till the break."
+        self.island.answer("STUDY MODE", line, GREEN, "star")
+        threading.Thread(target=run_now, args=("play_music", {"query": "lofi study music"}, "web"), daemon=True).start()
+        self.island.start_music("Lofi Study")
+        self._say(line)
+        time.sleep(.4)
+        self.island.idle()
+
+    def study_stop(self):
+        if not self.study:
+            line = "Study mode isn't on."
+        else:
+            n = self.study["round"]
+            self.study = None
+            self.island.stop_timer()
+            line = f"Study mode off. You did {n} round{'s' if n != 1 else ''}. Nice work."
+        self.island.answer("STUDY MODE", line, GREEN, "star")
+        self._say(line)
+        time.sleep(.4)
+        self.island.idle()
+
+    def _study_next(self):
+        st = self.study
+        if st["phase"] == "focus":
+            brk = 15 if st["round"] % 4 == 0 else 5
+            st["phase"] = "break"
+            self.island.start_timer(brk * 60)
+            media_key("play")                                   # pause the lofi
+            self.island.add_drip(f"☕  Break time: {brk} minutes", GREEN)
+            if self.busy or self.dash:
+                return
+            self.busy = True
+            line = f"Time's up, great work! Take a {brk} minute break. Quick question first."
+            self.island.answer("BREAK", line, GREEN, "star")
+            self._say(line)
+            self._quiz()
+        else:
+            st["phase"], st["round"] = "focus", st["round"] + 1
+            self.island.start_timer(st["mins"] * 60)
+            media_key("play")                                   # lofi back on
+            line = f"Break's over. Round {st['round']}, let's go."
+            self.island.answer("STUDY MODE", line, GREEN)
+            if not self.dash:
+                self._say(line)
+            time.sleep(.4)
+            self.island.idle()
+
+    def _quiz(self):
+        """Ask one question from your notes, then listen for the answer (it goes through the normal conversation)."""
+        try:
+            self.island.think()
+            q = spoken(self.B.ask("quiz me on my notes" + VOICE_HINT, "web"))
+            self.island.answer("QUIZ", q, GREEN)
+            self._say(q)
+            time.sleep(.3)
+            self.island.wake("Your answer?")
+            self.listener.start_capture(lambda a: self.process(a, follow=True, offline=self.listener.heard_text), wait=8)
+        except Exception as e:
+            print("[study] quiz failed:", e, flush=True)
+            self.island.idle()
+        finally:
+            if not getattr(self.listener, "capture", None):
+                self.busy = False
 
 
 def start(url, brain):
