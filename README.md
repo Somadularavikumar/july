@@ -26,6 +26,7 @@ Built by [@Somadularavikumar](https://github.com/Somadularavikumar).
 | 🎭 **Personalities** | "Be sarcastic", "hype coach", "formal", "talk like a pirate"… |
 | 🎵 **Visualizer & clap** | The galaxy dances to music; double-clap to wake her. |
 | 🫧 **Desktop Island** | Say "July" (or clap) and a little gooey island with eyes drops from the top of your screen, listens, and answers out loud in a card. Timers pop out as a green twin, music becomes a pink twin you can tap to swap into a full player (⏮ ⏯ ⏭), and notifications drip down as bubbles. Say **"open dashboard"** to open the full July window. `ISLAND=0` in `.env` turns it off. |
+| 🩻 **X-Ray Scan** | Say **"July, scan this"** and hold an object up to the camera. July recognises it and turns it into a glowing 3D hologram. **Open your left hand** to explode it and see the parts inside (chips, batteries, springs…). **Pinch a part with your right hand** to pull it out and see its info card; **pinch, hold, then open your hand** to expand it into a full holographic data panel. Make a fist (or press Esc) to close it. Voice works too: "explode", "tell me about the battery", "scan again", "close scan". Uses free Gemini; the inside is based on public teardowns and marked *estimated* when unsure. |
 | 👏 **Open with a clap or her name** | With her window closed, one clap or saying "July" opens her (offline speech recognition, nothing leaves the laptop). |
 | ⏰ **Organizer** | To-dos, reminders (one-off and recurring), notes, memory ("remember that…"), expenses, calculator, daily briefing. |
 | 🍽 **Calorie tracker** | "I had two eggs and toast" → July estimates calories + protein/carbs/fat and logs them. "Scan my food" takes a camera photo and estimates it (Gemini). Daily goal, weekly summary, dashboard panel. |
@@ -123,10 +124,12 @@ july/
   tools/google_tools.py Gmail + Calendar
   tools/canvas_tools.py Canvas LMS
   tools/pc_tools.py     volume, brightness, media keys, lock, screenshots, screen vision, personality
+  tools/xray.py         X-Ray scan: identify an object, list its parts, part info cards
   clap.py               clap / "July" listener that opens her window
   island.py             desktop Island (always-on-top bubble, timer/music twins, drips)
   interfaces/           web.py (HUD server), cli.py, telegram_bot.py, voice.py
   web/index.html        the HUD (orb, panels, voice, motion sensor)
+  web/xray.js           X-Ray hologram (3D scene, hand gestures, exploded view)
 launch_july.pyw         desktop launcher (no console)
 setup_google.py         one-time Google sign-in
 tests/                  pytest with fake Gemini/Claude, no API key needed

@@ -951,6 +951,16 @@ def trim(audio, thr, rate=16000, block=320):
     return audio[a * block: b * block]
 
 
+# "scan this", "what is this", "x-ray mode"... -> open the dashboard straight into the X-Ray scanner
+SCAN = (r"^(july )?(scan|x ?ray) (this|it|that)( (object|thing|product|device|gadget))?( please)?$"
+        r"|^(july )?what (is|s) (this|that)( (thing|object|device|gadget|product))?$|\bx ?ray (mode|scan|vision)\b"
+        r"|\bscan (this|the|my) (object|product|thing|device|gadget|phone|controller)\b|\bshow me (what s )?inside (this|it)\b")
+
+
+def is_scan(text):
+    return bool(re.search(SCAN, re.sub(r"\s+", " ", re.sub(r"[^a-z0-9 ]", " ", (text or "").lower())).strip()))
+
+
 LOCAL = [r"\b(open|show|launch|bring up|start)\b.*\bdashboard\b",
          r"timer for (\d+|[a-z-]+)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)",
          r"^(pause|stop|resume|unpause)( the)?( music| song| it)?$|^(play|resume) (the )?music$|\b(pause|stop) (the )?(music|song)\b",
@@ -961,7 +971,7 @@ LOCAL = [r"\b(open|show|launch|bring up|start)\b.*\bdashboard\b",
 def is_local(text):
     """True for the simple commands the Island handles itself without asking Gemini."""
     t = re.sub(r"^(hey |ok |okay )?(july|julie)[,.!]?\s*", "", (text or "").lower().strip(" .!?"))
-    return bool(t) and any(re.search(p, t) for p in LOCAL)
+    return bool(t) and (any(re.search(p, t) for p in LOCAL) or is_scan(t))
 
 
 def topic(text, tools):
@@ -1176,6 +1186,15 @@ class Companion:
             self._say("Opening your dashboard.")
             from .clap import show_july
             show_july(self.url)
+            self.island.hide()
+            return True
+        if is_scan(t):
+            self.island.answer("X-RAY", "Opening the scanner. Hold it up to the camera.", BLUE)
+            from .clap import show_july
+            from .interfaces import web
+            if show_july(self.url + ("&" if "?" in self.url else "?") + "noboot=1&scan=1") == "focused":
+                web.request_action("scan")      # dashboard already open: it picks this up and starts the scanner
+            time.sleep(1.5)
             self.island.hide()
             return True
         m = re.search(r"timer for (\d+|[a-z-]+)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)", t)

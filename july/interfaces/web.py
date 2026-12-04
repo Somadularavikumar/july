@@ -22,7 +22,7 @@ from flask import Flask, abort, jsonify, request, send_from_directory
 from .. import brain as brain_mod, db, safety
 from ..config import Config
 from ..scheduler import Scheduler, telegram_send
-from ..tools import core, food_tools
+from ..tools import core, food_tools, xray
 
 STATIC = Path(__file__).resolve().parent.parent / "web"
 SESSION_TOKEN = secrets.token_urlsafe(32)
@@ -135,6 +135,73 @@ def food_scan():
     db.x("INSERT INTO audit(ts,chat_id,tool,args,result,approved) VALUES(?,?,?,?,?,?)",
          (db.now_iso(), "web", "scan_food", "{}", reply[:500], None))
     return jsonify({"reply": reply, "tools": ["scan_food"]})
+
+
+_scans = {}   # scan id -> photo, kept in memory only for the parts step (last few scans)
+
+
+def _photo(data):
+    raw = (data.get("image") or "").split(",")[-1]
+    try:
+        jpeg = base64.b64decode(raw, validate=True)
+    except (ValueError, binascii.Error):
+        return None
+    return jpeg if jpeg and len(jpeg) <= 4_000_000 else None
+
+
+@app.post("/api/xray/identify")
+def xray_identify():
+    """X-Ray scan step 1: one camera frame -> what the object is and where it is in the photo."""
+    jpeg = _photo(request.get_json(force=True) or {})
+    if not jpeg:
+        return jsonify({"error": "That photo didn't come through."}), 400
+    try:
+        r = xray.identify(jpeg)
+    except Exception as e:
+        return jsonify({"error": str(e)[:200]}), 502
+    sid = secrets.token_hex(6)
+    _scans[sid] = jpeg
+    while len(_scans) > 3:
+        _scans.pop(next(iter(_scans)))
+    return jsonify(r | {"scan": sid})
+
+
+@app.post("/api/xray/parts")
+def xray_parts():
+    """Step 2: what's inside it, laid out for the exploded hologram."""
+    d = request.get_json(force=True) or {}
+    try:
+        return jsonify(xray.parts(str(d.get("name", "")), str(d.get("category", "")), _scans.get(str(d.get("scan", ""))),
+                                deep=bool(d.get("deep"))))
+    except Exception as e:
+        return jsonify({"error": str(e)[:200]}), 502
+
+
+@app.post("/api/xray/part")
+def xray_part():
+    """Step 3 (when you grab a part): the detailed info card."""
+    d = request.get_json(force=True) or {}
+    try:
+        return jsonify(xray.part_info(str(d.get("name", "")), str(d.get("part", "")), str(d.get("model", "")),
+                                      str(d.get("role", ""))))
+    except Exception as e:
+        return jsonify({"error": str(e)[:200]}), 502
+
+
+_actions = []   # one-shot things the Island asks the open dashboard to do (e.g. "scan")
+
+
+def request_action(name):
+    _actions.append((time.time(), name))
+    del _actions[:-5]
+
+
+@app.get("/api/actions")
+def actions():
+    now = time.time()
+    out = [n for t, n in _actions if now - t < 8]   # stale requests are dropped, not replayed later
+    _actions.clear()
+    return jsonify(out)
 
 
 @app.get("/api/state")

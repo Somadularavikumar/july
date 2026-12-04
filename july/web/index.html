@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>J.U.L.Y</title>
@@ -943,7 +944,7 @@ async function gesturesOn(){
 function gesturesOff(){ clearInterval(gTimer); gTimer = null; FEAT.gestures = false; handNav(null); cameraQuality(false); localStorage.removeItem("july.gestures"); chip("gestChip", false, "OFF"); }
 function gestureTick(){
   const v = motion.video;
-  if (!gr || !motion.on || !v || v.readyState < 2 || document.body.classList.contains("locked")) return;
+  if (!gr || !motion.on || !v || v.readyState < 2 || document.body.classList.contains("locked") || window.XRAY_OPEN) return;   // X-Ray scan has its own two-hand tracking
   if (v.currentTime === gLastVT) return; gLastVT = v.currentTime;          // only new camera frames
   let r; try { r = gr.recognizeForVideo(v, performance.now()); } catch (e){ return; }
   const g = r.gestures && r.gestures[0] && r.gestures[0][0], lm = r.landmarks && r.landmarks[0], now = Date.now();
@@ -1476,6 +1477,7 @@ function localCommand(text, how = ""){
   if (words <= 12 && /(scan|check|look at|count).*(food|meal|plate|snack|breakfast|lunch|dinner)|how many calories (is|are|in) (this|these|that)/.test(t)){
     scanFood(); return true;
   }
+  if (words <= 12 && window.XRAY && XRAY.command(t)) return true;   // 🔬 "scan this", "what is this", and the commands inside the scan
   if (words <= 6 && !/^open /.test(t) && !/hand/.test(t) && /\b(motion|camera|sensor|tracking)\b/.test(t)){
     if (/\b(off|stop|disable|deactivate|disarm|close)\b/.test(t)){ motion.stop(); say("Motion sensor off."); }
     else { motion.start(); say("Motion sensor on. I can see you now, " + NAME + "."); }
@@ -1760,6 +1762,12 @@ async function refresh(){
   }
 }
 refresh(); setInterval(refresh, 5000);
+// one-shot requests from the desktop Island (e.g. "July, scan this" while this window is already open)
+setInterval(async () => {
+  let a; try { a = await api("/api/actions"); } catch (e) { return; }
+  if (a.includes("scan") && window.XRAY){ if (XRAY.isOpen()) XRAY.command("scan again"); else XRAY.start(); }
+}, 600);
 </script>
+<script type="module" src="/static/xray.js"></script>
 </body>
 </html>
