@@ -53,6 +53,7 @@ class ClapListener(threading.Thread):
         self.voices = collections.deque(maxlen=24)   # (start, end, voiceprint, seconds) of recent utterances
         self._utt = None
         self._vrec = None
+        self._flush = False                         # someone wants the current utterance's voiceprint right now
         self.heard_voice = None                     # (voiceprint, seconds) of the last recorded command
         ClapListener.active = self
 
@@ -144,7 +145,8 @@ class ClapListener(threading.Thread):
                 self._spk(u["spk"], json.loads(self._vrec.Result()))
             u["silent"] = 0.0 if speaking else u["silent"] + BLOCK / RATE
             u["len"] += BLOCK / RATE
-            if u["silent"] > 0.6 or u["len"] > 15:
+            if u["silent"] > 0.6 or u["len"] > 15 or self._flush:
+                self._flush = False
                 self._utt = None
                 self._spk(u["spk"], json.loads(self._vrec.FinalResult()))
                 v = self._mix(u["spk"])
@@ -173,8 +175,11 @@ class ClapListener(threading.Thread):
         """Voiceprint of everything said since t0 -> (unit vector, seconds) or None.
         Waits a moment if someone is still mid-sentence."""
         end = time.time() + wait
-        while self._utt is not None and self._utt["t0"] < time.time() and time.time() < end:
-            time.sleep(0.05)
+        while self._utt is not None and time.time() < end:
+            if time.time() > end - wait * 0.6:
+                self._flush = True                  # still going (a chime, background noise): finish it now
+            time.sleep(0.03)
+        self._flush = False
         parts = [(v, secs * 100) for a, b, v, secs in list(self.voices) if b >= t0]
         return self._mix(parts)
 

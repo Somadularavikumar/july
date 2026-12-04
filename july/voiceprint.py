@@ -140,7 +140,8 @@ def learn(prints):
     for i in range(len(V)):
         m = np.delete(V, i, axis=0).mean(axis=0)
         loo.append(float(V[i] @ (m / np.linalg.norm(m))))
-    thr = float(min(0.65, max(0.45, np.mean(loo) - 0.15)))
+    # real commands sound less steady than read-out sentences (tested: owner 0.54-0.64, another voice 0.33)
+    thr = float(min(0.55, max(0.42, np.mean(loo) - 0.32)))
     with _lock:
         _print = {"vec": [round(float(a), 5) for a in mean], "thr": round(thr, 3), "n": len(vecs),
                   "consistency": round(float(np.mean(loo)), 3), "made": time.strftime("%Y-%m-%d %H:%M")}

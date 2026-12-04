@@ -1154,6 +1154,8 @@ class Companion:
             if w:
                 parts.append(w)
         voice = li._mix([(v, secs * 100) for v, secs in parts]) if parts else None
+        if voice is None:
+            print("[voice lock] couldn't measure the voice (no clear speech captured)", flush=True)
         ok, _ = voiceprint.judge(voice)
         return ok is True                            # can't tell -> treat as not you (it asks you to repeat)
 
