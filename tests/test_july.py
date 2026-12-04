@@ -240,7 +240,7 @@ def test_open_url(monkeypatch):
 
 def test_save_file_safe(monkeypatch, tmp_path):
     monkeypatch.setattr(Config, "FILES_DIR", tmp_path / "July")
-    out = core.save_file("..\..\index.html", "<h1>hi</h1>", show=False)
+    out = core.save_file(r"..\..\index.html", "<h1>hi</h1>", show=False)
     assert (tmp_path / "July" / "index.html").read_text() == "<h1>hi</h1>" and "Saved" in out
     core.save_file("index.html", "second", show=False)            # no overwrite
     assert (tmp_path / "July" / "index (2).html").read_text() == "second"
