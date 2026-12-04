@@ -319,6 +319,13 @@ body.locked .lockscreen{display:grid}
 .pinchRipple{position:fixed;z-index:199;width:20px;height:20px;margin:-10px 0 0 -10px;border:2px solid var(--ok);border-radius:50%;pointer-events:none;animation:ripple .5s ease-out forwards}
 @keyframes ripple{to{transform:scale(3.5);opacity:0}}
 @media (max-width:1100px){.center{width:calc(100vw - 170px)}}
+#voiceLearn{position:fixed;inset:0;z-index:400;display:flex;align-items:center;justify-content:center;background:rgba(1,6,10,.88);backdrop-filter:blur(6px)}
+#voiceLearn .vl{max-width:720px;padding:34px 40px;border:1px solid rgba(0,229,255,.45);background:rgba(4,20,30,.92);box-shadow:0 0 40px rgba(0,229,255,.18);text-align:center}
+#voiceLearn .k{font:600 12px var(--hud);letter-spacing:.32em;color:#00e5ff;margin-bottom:18px}
+#voiceLearn .n{font:600 11px var(--hud);letter-spacing:.24em;color:#8fdfff;margin-bottom:10px}
+#voiceLearn .s{font-size:26px;line-height:1.35;color:#fff;margin-bottom:16px}
+#voiceLearn .h{font:600 12px var(--hud);letter-spacing:.14em;color:#ffc35a;min-height:16px}
+#voiceLearn button{margin-top:22px;background:none;border:1px solid rgba(0,229,255,.4);color:#9fe8ff;font:600 11px var(--hud);letter-spacing:.2em;padding:7px 16px;cursor:pointer}
 </style>
 </head>
 <body>
@@ -1477,6 +1484,9 @@ function localCommand(text, how = ""){
   if (words <= 12 && /(scan|check|look at|count).*(food|meal|plate|snack|breakfast|lunch|dinner)|how many calories (is|are|in) (this|these|that)/.test(t)){
     scanFood(); return true;
   }
+  if (words <= 10 && /(learn|remember|save|record|train( on)?|set ?up|recogni[sz]e).*(my )?voice|voice (lock|id) (on|setup|set up)/.test(t)){ learnVoice(); return true; }
+  if (words <= 10 && /(forget|delete|remove|reset).*my voice|(turn off|disable|stop) (the )?voice (lock|id)/.test(t)){
+    api("/api/voice/forget", {}).then(() => { VLOCK = false; say("Done. I've forgotten your voice, so I'll answer anyone again."); }); return true; }
   if (words <= 12 && window.XRAY && XRAY.command(t)) return true;   // 🔬 "scan this", "what is this", and the commands inside the scan
   if (words <= 6 && !/^open /.test(t) && !/hand/.test(t) && /\b(motion|camera|sensor|tracking)\b/.test(t)){
     if (/\b(off|stop|disable|deactivate|disarm|close)\b/.test(t)){ motion.stop(); say("Motion sensor off."); }
@@ -1554,9 +1564,9 @@ function speak(text){
     const u = new SpeechSynthesisUtterance(clean);
     if (voicePick) u.voice = voicePick; u.rate = 1.1; u.pitch = 1.0;
     stopRec();
-    u.onstart = () => setState("speaking");
+    u.onstart = () => { setState("speaking"); if (VLOCK) api("/api/voice/speaking", {on: true}).catch(() => {}); };
     u.addEventListener("error", e => dbg("voice error: " + e.error));
-    u.onend = u.onerror = () => { setState("idle"); followUntil = Date.now() + followMs; res(); if (wakeOn) startRec(); };
+    u.onend = u.onerror = () => { if (VLOCK) api("/api/voice/speaking", {on: false}).catch(() => {}); setState("idle"); followUntil = Date.now() + followMs; res(); if (wakeOn) startRec(); };
     speechSynthesis.cancel(); speechSynthesis.speak(u);
   });
 }
@@ -1586,6 +1596,64 @@ function dbg(msg){ fetch("/api/log", {method: "POST", headers: {"X-July-Token": 
 // "July" is often heard as these words
 const WAKE_RE = /\b(?:hey |hi |ok |okay )?(?:july|julie|jolie|julia|jule|joly|juli|julee|julai|jewel?ly|dooly|duly)\b[,.!?]?\s*(.*)/i;
 let lastHeard = 0;
+/* ---- voice lock: only answer the owner's voice ---- */
+let VLOCK = false, speechStart = 0, enrolling = false;
+api("/api/voice/status").then(v => { VLOCK = !!v.active; }).catch(() => {});
+async function ownerSpeaking(){
+  // always ask July (the lock may have been switched on from the Island after this page opened)
+  try {
+    const r = await api("/api/voice/check", {since: speechStart || Date.now() - 6000});
+    VLOCK = !!r.active;
+    if (!r.active) return true;
+    if (!r.ok){ dbg(`voice lock: not the owner (score ${r.score})`); $("#interim").textContent = r.unsure ? "🔒 DIDN'T CATCH YOUR VOICE — SAY IT AGAIN" : "🔒 NOT YOUR VOICE — IGNORED"; setState("idle"); }
+    return r.ok;
+  } catch (e){ return true; }        // if the check itself fails, don't lock the owner out
+}
+function heardVoice(fin, m){
+  if (enrolling) return;
+  if (m){ ownerSpeaking().then(ok => { if (!ok) return; galaxy.shoot();
+    if (m[1].trim()) { armed = false; send(m[1], true); } else { armed = true; speak("Yes?"); } }); }
+  else if (armed || Date.now() < followUntil){ armed = false; followUntil = 0; ownerSpeaking().then(ok => ok && send(fin, true, "follow")); }   // follow-up: no need to say "July" again
+  else if (fin.split(" ").length <= 4 && /motion/i.test(fin)) ownerSpeaking().then(ok => ok && send(fin, true));   // "motion on" works without "July"
+  else $("#interim").textContent = `HEARD “${fin}” — START WITH “JULY …”`;
+}
+async function learnVoice(){
+  let st; try { st = await api("/api/voice/status"); } catch (e){ return addMsg("sys", "COULDN'T REACH JULY"); }
+  if (!st.available || !st.listening){ addMsg("j", esc("I can't learn voices yet: my offline voice models aren't loaded. Restart me and try again.")); return; }
+  enrolling = true; stopRec();
+  const box = document.createElement("div"); box.id = "voiceLearn";
+  box.innerHTML = `<div class="vl"><div class="k">🎙 LEARNING YOUR VOICE</div><div class="n"></div><div class="s"></div><div class="h"></div><button type="button">CANCEL</button></div>`;
+  document.body.appendChild(box);
+  let cancelled = false; box.querySelector("button").onclick = () => { cancelled = true; };
+  const show = (n, s, h) => { box.querySelector(".n").textContent = n; box.querySelector(".s").textContent = s; box.querySelector(".h").textContent = h; };
+  const talk = async line => { if (voiceOn){ api("/api/voice/speaking", {on: true}).catch(() => {}); await speak(line); stopRec(); api("/api/voice/speaking", {on: false}).catch(() => {}); } };
+  show("", "Read each sentence out loud in your normal voice.", "Sit where you usually talk to me. Takes about a minute.");
+  await talk("Let's learn your voice. Read each sentence out loud, in your normal voice.");
+  try {
+    for (let i = 0; i < st.sentences.length && !cancelled; i++){
+      let tries = 0;
+      while (!cancelled){
+        show(`SENTENCE ${i + 1} OF ${st.sentences.length}`, `“${st.sentences[i]}”`, "🔴 LISTENING… read it now");
+        const r = await api("/api/voice/enroll", {step: i});
+        if (r.ok) break;
+        if (++tries >= 3) throw new Error(r.why || "couldn't hear you");
+        show(`SENTENCE ${i + 1} OF ${st.sentences.length}`, `“${st.sentences[i]}”`, "⚠ " + (r.why || "Try again"));
+        await sleep(1600);
+      }
+    }
+    if (cancelled){ show("", "Cancelled.", "Nothing was saved."); await sleep(900); }
+    else {
+      show("", "Saving your voiceprint…", "");
+      const r = await api("/api/voice/enroll", {done: true});
+      if (!r.ok) throw new Error(r.why);
+      VLOCK = true;
+      show("✅ DONE", "I know your voice now.", "From now on I'll only answer you. Say “July, forget my voice” to turn this off.");
+      await talk("Got it. I know your voice now, so from now on I'll only answer you.");
+      await sleep(1500);
+    }
+  } catch (e){ show("", "That didn't work.", String(e.message || e)); await talk("Sorry, I couldn't learn your voice that time. Let's try again later."); await sleep(2500); }
+  box.remove(); enrolling = false; if (wakeOn) startRec();
+}
 function makeRec(){
   const r = new SR(); r.lang = "en-US"; r.interimResults = true; r.continuous = true; r.maxAlternatives = 3;
   r.onresult = e => {
@@ -1596,6 +1664,7 @@ function makeRec(){
       if (e.results[i].isFinal){ fin += tr; for (let k = 0; k < e.results[i].length; k++) alts.push(e.results[i][k].transcript); }
       else inter += tr;
     }
+    if (!speechStart || Date.now() - lastHeard > 1500) speechStart = Date.now() - 400;   // when this sentence began
     lastHeard = Date.now();
     $("#interim").textContent = inter || fin;
     if (!fin) return;
@@ -1603,10 +1672,7 @@ function makeRec(){
     dbg("heard: " + alts.join(" | "));
     // check every alternative the recogniser offers for the wake word
     let m = null; for (const a of alts){ m = a.trim().match(WAKE_RE); if (m) break; }
-    if (m){ galaxy.shoot(); if (m[1].trim()) { armed = false; send(m[1], true); } else { armed = true; speak("Yes?"); } }
-    else if (armed || Date.now() < followUntil){ armed = false; followUntil = 0; send(fin, true, "follow"); }   // follow-up: no need to say "July" again
-    else if (fin.split(" ").length <= 4 && /\bmotion\b/i.test(fin)) send(fin, true);                 // "motion on" works without "July"
-    else $("#interim").textContent = `HEARD “${fin}” — START WITH “JULY …”`;
+    heardVoice(fin, m); speechStart = 0;
   };
   r.onstart = () => { if (r !== rec) return; recOn = true; dbg("mic on");
     if (armed) setState("listening"); else if (!busy && orb.state === "idle") $("#interim").textContent = "LISTENING — SAY “JULY …”";

@@ -1075,6 +1075,8 @@ class Companion:
             return
         self.busy = True
         self.peek_t = 0
+        self.wake_t = time.time()
+        self.listener.heard_voice = None
         self.island.wake()
         if after is not None and self.listener.voiced(after) > .35:
             threading.Thread(target=self.process, args=(after,), daemon=True).start()
@@ -1087,7 +1089,23 @@ class Companion:
                 self.island.idle()
                 return
             self.island.think()
+            owner = {}
+            def _check():
+                try:
+                    owner["ok"] = self._owner(follow)
+                except Exception as e:
+                    print("[voice lock] check failed:", e, flush=True)
+            check = threading.Thread(target=_check, daemon=True)
+            check.start()                            # voice lock check runs while the words are being worked out
             text = self.stt(audio, offline)
+            check.join(3)
+            from . import voiceprint
+            if voiceprint.active() and owner.get("ok") is not True:     # not you, or couldn't confirm it was you
+                print(f"[voice lock] island: ignoring command (check result: {owner.get('ok')})", flush=True)
+                self.island.answer("VOICE LOCK", "That didn't sound like you, so I'm ignoring it.", AMBER)
+                time.sleep(1.6)
+                self.island.idle()
+                return
             text = re.sub(r"^(hey |ok |okay )?(july|julie)[,.!]?\s*", "", text.strip(), flags=re.I)
             text = re.sub(r",?\s*(july|julie)([.!?]?)$", lambda m: m.group(2), text, flags=re.I)   # "..., July?" -> "...?"
             if len(re.sub(r"[^a-z0-9]", "", text.lower())) < 2:
@@ -1121,6 +1139,48 @@ class Companion:
         finally:
             if not getattr(self.listener, "capture", None):
                 self.busy = False
+
+    # ---------- voice lock ----------
+    def _owner(self, follow):
+        """True if it's your voice (or no voice has been learned), False if it's someone else."""
+        from . import voiceprint
+        if not voiceprint.active():
+            return True
+        li, parts = self.listener, []
+        if li.heard_voice:                           # the command they just recorded
+            parts.append(li.heard_voice)
+        if not follow:                               # plus "July, ..." itself, when it was said in one breath
+            w = li.voice_since(getattr(self, "wake_t", time.time()) - 4, wait=0.8)
+            if w:
+                parts.append(w)
+        voice = li._mix([(v, secs * 100) for v, secs in parts]) if parts else None
+        ok, _ = voiceprint.judge(voice)
+        return ok is True                            # can't tell -> treat as not you (it asks you to repeat)
+
+    def learn_voice(self):
+        from . import voiceprint
+        if not voiceprint.available() or self.listener.model is None:
+            self.island.answer("VOICE LOCK", "I can't learn voices yet: my offline voice models aren't installed.", AMBER)
+            self._say("I can't learn voices yet, my offline voice models aren't installed.")
+            return
+        self.island.answer("VOICE LOCK", "Let's learn your voice. Read each sentence out loud.", BLUE)
+        self._say("Let's learn your voice. Read each sentence on my card out loud, in your normal voice.")
+        prints, n = [], len(voiceprint.SENTENCES)
+        for i, s in enumerate(voiceprint.SENTENCES):
+            for _ in range(3):
+                self.island.answer(f"VOICE {i + 1} OF {n}", f"Say: “{s}”", BLUE)
+                audio = self.listener.record_once(wait=8.0, longest=12.0)
+                if audio is not None and self.listener.heard_voice and self.listener.voiced(audio) >= 0.8:
+                    prints.append(self.listener.heard_voice)
+                    break
+                self.island.answer(f"VOICE {i + 1} OF {n}", "I didn't catch that. One more time, please.", AMBER)
+                time.sleep(1.4)
+        r = voiceprint.learn(prints)
+        line = ("Got it. I know your voice now, so from now on I'll only answer you." if r["ok"] else r["why"])
+        self.island.answer("VOICE LOCK", line, BLUE if r["ok"] else AMBER, "happy" if r["ok"] else "")
+        self._say(line)
+        time.sleep(1)
+        self.island.idle()
 
     def _tool(self, name, args, tools):
         tools.append(name)
@@ -1187,6 +1247,17 @@ class Companion:
             from .clap import show_july
             show_july(self.url)
             self.island.hide()
+            return True
+        if re.search(r"\b(learn|remember|save|record|train|recogni[sz]e)\b.*\bvoice\b", t) and len(t.split()) <= 10:
+            self.learn_voice()
+            return True
+        if re.search(r"\b(forget|delete|remove|reset)\b.*\bmy voice\b|\b(turn off|disable|stop) (the )?voice (lock|id)\b", t):
+            from . import voiceprint
+            voiceprint.forget()
+            line = "Done. I've forgotten your voice, so I'll answer anyone again."
+            self.island.answer("VOICE LOCK", line, BLUE)
+            self._say(line)
+            self.island.idle()
             return True
         if is_scan(t):
             self.island.answer("X-RAY", "Opening the scanner. Hold it up to the camera.", BLUE)

@@ -25,6 +25,7 @@ MODEL_DIR = Config.DATA_DIR / "models" / "vosk-model-small-en-us-0.15"
 
 
 class ClapListener(threading.Thread):
+    active = None                      # the running listener (the web server asks it about voices)
     def __init__(self, on_clap, claps=1, on_word=None):
         super().__init__(daemon=True, name="wake")
         self.on_clap, self.claps, self.on_word = on_clap, claps, on_word
@@ -48,6 +49,12 @@ class ClapListener(threading.Thread):
         self.on_hint = None           # callback the moment "July" starts to be heard (before it's confirmed)
         self.on_unhint = None         # ...and when it turned out not to be "July"
         self.hinted = False
+        # voice lock: a voiceprint is worked out live while anyone talks, so it's ready when they stop
+        self.voices = collections.deque(maxlen=24)   # (start, end, voiceprint, seconds) of recent utterances
+        self._utt = None
+        self._vrec = None
+        self.heard_voice = None                     # (voiceprint, seconds) of the last recorded command
+        ClapListener.active = self
 
     # ---------- main loop ----------
     def run(self):
@@ -67,9 +74,14 @@ class ClapListener(threading.Thread):
                         x = np.asarray(block[:, 0])
                         if self.capture is not None:
                             self._record(x)
-                        elif not self.paused and not self.mute:
+                        elif not self.mute:
+                            now = time.time()
                             self.ring.append(x.copy())
-                            self.feed(x, time.time())
+                            if not self.paused:
+                                self.feed(x, now)
+                            self._voice(x, now)              # (runs while the dashboard is open too)
+                        elif self._utt is not None:
+                            self._utt = None                 # July started talking: drop the half-heard bit
             except Exception as e:     # mic unplugged / busy: try again in a bit
                 print("wake listener:", e, flush=True)
                 time.sleep(10)
@@ -100,6 +112,71 @@ class ClapListener(threading.Thread):
         if DEBUG and peak > self.ambient * 8 and now - self._dbg_t > 0.3:
             self._dbg_t = now
             print(f"[sound] peak={peak:.4f} rms={rms:.4f} ambient={self.ambient:.5f}", flush=True)
+
+    # ---------- voice lock: whose voice is this? ----------
+    def _pcm(self, x):
+        import numpy as np
+        gain = min(200.0, max(1.0, 0.08 / max(self.level, 1e-5)))
+        return np.clip(x * gain * 32767, -32768, 32767).astype("<i2").tobytes()
+
+    def _voice(self, x, now):
+        """Follow each utterance and build its voiceprint as it's spoken (only once a voice has been learned)."""
+        from . import voiceprint
+        if self.model is None or not voiceprint.active():
+            self._utt = None
+            return
+        import numpy as np
+        speaking = float(np.sqrt(np.mean(x * x))) > self._speech_thr()
+        u = self._utt
+        try:
+            if u is None:
+                if not speaking:
+                    return
+                if self._vrec is None:
+                    from vosk import KaldiRecognizer
+                    self._vrec = KaldiRecognizer(self.model, RATE)
+                    self._vrec.SetSpkModel(voiceprint._models(self.model)[0])
+                self._vrec.Reset()
+                for b in list(self.ring)[-13:-1]:            # the 0.25 s just before, so the first word isn't cut
+                    self._vrec.AcceptWaveform(self._pcm(b))
+                u = self._utt = {"t0": now - 0.25, "silent": 0.0, "len": 0.0, "spk": []}
+            if self._vrec.AcceptWaveform(self._pcm(x)):
+                self._spk(u["spk"], json.loads(self._vrec.Result()))
+            u["silent"] = 0.0 if speaking else u["silent"] + BLOCK / RATE
+            u["len"] += BLOCK / RATE
+            if u["silent"] > 0.6 or u["len"] > 15:
+                self._utt = None
+                self._spk(u["spk"], json.loads(self._vrec.FinalResult()))
+                v = self._mix(u["spk"])
+                if v is not None:
+                    self.voices.append((u["t0"], now, v[0], v[1]))
+        except Exception as e:
+            print("voice lock:", e, flush=True)
+            self._utt = None
+
+    @staticmethod
+    def _spk(out, res):
+        if res.get("spk") and res.get("spk_frames"):
+            out.append((res["spk"], res["spk_frames"]))
+
+    @staticmethod
+    def _mix(parts):
+        """Average several voiceprints (weighted by how much speech each came from) -> (unit vector, seconds)."""
+        import numpy as np
+        if not parts:
+            return None
+        tot = sum(f for _, f in parts)
+        v = sum(np.asarray(p, dtype=np.float32) / (np.linalg.norm(p) + 1e-9) * f for p, f in parts)
+        return v / (np.linalg.norm(v) + 1e-9), tot / 100.0
+
+    def voice_since(self, t0, wait=1.2):
+        """Voiceprint of everything said since t0 -> (unit vector, seconds) or None.
+        Waits a moment if someone is still mid-sentence."""
+        end = time.time() + wait
+        while self._utt is not None and self._utt["t0"] < time.time() and time.time() < end:
+            time.sleep(0.05)
+        parts = [(v, secs * 100) for a, b, v, secs in list(self.voices) if b >= t0]
+        return self._mix(parts)
 
     # ---------- "July" ----------
     def _listen_word(self, x, now):
@@ -163,13 +240,17 @@ class ClapListener(threading.Thread):
                 from vosk import KaldiRecognizer
                 if getattr(self, "_live", None) is None:
                     self._live = KaldiRecognizer(self.model, RATE)
+                    from . import voiceprint
+                    if voiceprint.available():       # voice lock: whose voice it is, worked out while they talk
+                        self._live.SetSpkModel(voiceprint._models(self.model)[0])
                 rec = self._live
                 rec.Reset()
             except Exception:
                 rec = None
         self.heard_text = ""
+        self.heard_voice = None
         self.capture = {"cb": cb, "buf": [], "speech": 0.0, "silent": 0.0, "started": False, "wait": wait,
-                        "max": longest, "rec": rec, "parts": []}
+                        "max": longest, "rec": rec, "parts": [], "spk": []}
 
     def cancel_capture(self):
         self.capture = None
@@ -184,7 +265,9 @@ class ClapListener(threading.Thread):
         if c["rec"] is not None:
             gain = min(200.0, max(1.0, 0.08 / max(self.level, 1e-5)))
             if c["rec"].AcceptWaveform(np.clip(x * gain * 32767, -32768, 32767).astype("<i2").tobytes()):
-                c["parts"].append(json.loads(c["rec"].Result()).get("text", ""))     # a pause mid-sentence
+                res = json.loads(c["rec"].Result())                                   # a pause mid-sentence
+                c["parts"].append(res.get("text", ""))
+                self._spk(c["spk"], res)
         if self.on_level:
             self.on_level(min(1.0, rms / max(self.level * 0.6, 1e-4)))
         if rms > self._speech_thr():
@@ -199,13 +282,34 @@ class ClapListener(threading.Thread):
             audio = np.concatenate(c["buf"]) if c["started"] else None
             if c["rec"] is not None and audio is not None:
                 try:
-                    c["parts"].append(json.loads(c["rec"].FinalResult()).get("text", ""))
+                    res = json.loads(c["rec"].FinalResult())
+                    c["parts"].append(res.get("text", ""))
+                    self._spk(c["spk"], res)
                     self.heard_text = " ".join(p for p in c["parts"] if p)
+                    self.heard_voice = self._mix(c["spk"])
                 except Exception:
                     self.heard_text = ""
             if self.on_level:
                 self.on_level(0.0)
             threading.Thread(target=c["cb"], args=(audio,), daemon=True, name="command").start()
+
+    def recent_audio(self, secs):
+        """The last few seconds the mic heard (memory only), for the voice lock."""
+        import numpy as np
+        if not self.ring:
+            return None
+        a = np.concatenate(list(self.ring))
+        return a[-int(secs * RATE):]
+
+    def record_once(self, wait=8.0, longest=10.0):
+        """Record the next thing said and return it (blocks). Used to learn your voice."""
+        done, out = threading.Event(), {}
+        def cb(audio):
+            out["a"] = audio
+            done.set()
+        self.start_capture(cb, wait=wait, longest=longest)
+        done.wait(wait + longest + 2)
+        return out.get("a")
 
     def transcribe(self, audio):
         """Offline speech-to-text with the small Vosk model (fallback when Gemini can't be reached)."""

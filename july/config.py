@@ -51,6 +51,7 @@ class Config:
     # Clap to open July's window when it's closed: 1 = single clap, 2 = double clap, 0 = off
     CLAP_TO_OPEN = int(_get("CLAP_TO_OPEN", "1"))
     VOICE_TO_OPEN = _get("VOICE_TO_OPEN", "1") == "1"   # say "July" to open her window (offline)
+    VOICE_LOCK = _get("VOICE_LOCK", "1") == "1"         # once your voice is learned, only answer you (0 = answer anyone)
 
     # HUD web interface
     WEB_HOST = _get("WEB_HOST", "127.0.0.1")

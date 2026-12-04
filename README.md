@@ -62,6 +62,14 @@ tar -xf data\models\vosk.zip -C data\models
 ```
 `CLAP_TO_OPEN` (1 = one clap, 2 = double clap, 0 = off) and `VOICE_TO_OPEN` in `.env` control it.
 
+### Only answer my voice (optional)
+Download the small offline speaker-recognition model (~14 MB) once:
+```powershell
+curl -L -o data\models\spk.zip https://alphacephei.com/vosk/models/vosk-model-spk-0.4.zip
+tar -xf data\models\spk.zip -C data\models
+```
+Then say **"July, learn my voice"** and read the 5 sentences she shows. From then on she ignores other people's voices. Your voiceprint stays on your laptop in `data/voiceprint.json`. Say **"July, forget my voice"** to turn it off, or set `VOICE_LOCK=0` in `.env`.
+
 ### Make it a desktop app
 Create a shortcut whose target is
 ```
@@ -124,6 +132,7 @@ july/
   tools/google_tools.py Gmail + Calendar
   tools/canvas_tools.py Canvas LMS
   tools/pc_tools.py     volume, brightness, media keys, lock, screenshots, screen vision, personality
+  voiceprint.py         voice lock: learn the owner's voice, ignore other voices
   tools/xray.py         X-Ray scan: identify an object, list its parts, part info cards
   clap.py               clap / "July" listener that opens her window
   island.py             desktop Island (always-on-top bubble, timer/music twins, drips)

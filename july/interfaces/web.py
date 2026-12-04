@@ -188,6 +188,78 @@ def xray_part():
         return jsonify({"error": str(e)[:200]}), 502
 
 
+# ---------------- voice lock (only answer the owner's voice) ----------------
+_enroll = {}    # sentence number -> (voiceprint, seconds) while learning your voice
+
+
+def _listener():
+    from ..clap import ClapListener
+    return ClapListener.active
+
+
+@app.get("/api/voice/status")
+def voice_status():
+    from .. import voiceprint
+    return jsonify({"active": voiceprint.active(), "enrolled": voiceprint.enrolled(), "available": voiceprint.available(),
+                    "listening": _listener() is not None and _listener().model is not None,
+                    "sentences": voiceprint.SENTENCES})
+
+
+@app.post("/api/voice/enroll")
+def voice_enroll():
+    """Learn your voice: the page shows a sentence, this records you saying it (step 0..4), then done=true saves."""
+    from .. import voiceprint
+    d = request.get_json(silent=True) or {}
+    li = _listener()
+    if not voiceprint.available() or li is None or li.model is None:
+        return jsonify({"ok": False, "why": "Voice learning needs July's offline speech models in data/models."}), 503
+    if d.get("done"):
+        r = voiceprint.learn([_enroll[k] for k in sorted(_enroll)])
+        _enroll.clear()
+        return jsonify(r)
+    step = int(d.get("step", 0))
+    if step == 0:
+        _enroll.clear()
+    li.mute = False
+    audio = li.record_once(wait=8.0, longest=12.0)
+    secs = li.voiced(audio)
+    if audio is None or li.heard_voice is None or secs < 0.8:
+        return jsonify({"ok": False, "why": "I didn't hear that clearly. Let's try that one again."})
+    _enroll[step] = li.heard_voice
+    return jsonify({"ok": True, "heard": li.heard_text, "secs": round(secs, 1)})
+
+
+@app.post("/api/voice/forget")
+def voice_forget():
+    from .. import voiceprint
+    voiceprint.forget()
+    return jsonify({"ok": True})
+
+
+@app.post("/api/voice/check")
+def voice_check():
+    """Was what was just said (since the page started hearing it) the owner's voice?"""
+    from .. import voiceprint
+    if not voiceprint.active():
+        return jsonify({"ok": True, "active": False})
+    li = _listener()
+    if li is None:
+        return jsonify({"ok": True, "active": False, "why": "no listener"})
+    d = request.get_json(silent=True) or {}
+    since = float(d.get("since", 0)) / 1000.0 or time.time() - 6
+    ok, score = voiceprint.judge(li.voice_since(since - 0.4))
+    return jsonify({"ok": ok is True, "active": True, "score": round(score, 2), "unsure": ok is None})
+
+
+@app.post("/api/voice/speaking")
+def voice_speaking():
+    """The page tells us while July is talking out loud, so her own voice isn't mistaken for someone else's."""
+    li = _listener()
+    if li is not None:
+        li.mute = bool((request.get_json(silent=True) or {}).get("on"))
+    return jsonify({"ok": True})
+
+
 _actions = []   # one-shot things the Island asks the open dashboard to do (e.g. "scan")
 
 
