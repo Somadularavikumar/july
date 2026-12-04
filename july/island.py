@@ -620,7 +620,8 @@ class Island:
                 d.rounded_rectangle([x * s, (t + 24 - hh / 2) * s, (x + 3.2) * s, (t + 24 + hh / 2) * s], radius=1.6 * s,
                                     fill=AMBER + (int(ta * (.45 + .55 * min(1, lv + .15))),))
         if self.state == "card" and m.h > 80:
-            ca = int(255 * ease((now - self.state_t - .15) / .3) * ease((m.h - 80) / 40))
+            # fade in as the card opens (relative to this card's height, so one-line answers end up fully bright)
+            ca = int(255 * ease((now - self.state_t - .15) / .3) * ease((m.h - 80) / max(10.0, min(40.0, self.card_h - 82))))
             x = (l + 20) * s
             for ch in self.title:            # letter-spaced title
                 d.text((x, (t + 58) * s), ch, font=self.f_title, fill=self.color + (ca,), anchor="lm")
