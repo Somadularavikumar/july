@@ -60,13 +60,25 @@ def _is_loopback(host):
         return host == "localhost"
 
 
+def _intruder(what):
+    """A blocked request: log it and tell you (old dashboard tabs after a restart are yours, not an attack)."""
+    from .. import security as sec
+    if request.headers.get("Sec-Fetch-Site") == "same-origin" and request.method != "OPTIONS":
+        return                                   # July's own page with an old key: it reloads itself
+    origin = request.headers.get("Origin") or request.headers.get("Referer") or ""
+    who = origin.split("/")[2] if origin.count("/") >= 2 else (request.remote_addr or "unknown")
+    sec.alert("web-blocked", f"{what} ({request.method} {request.path[:60]} from {who}). Blocked.", source=who)
+
+
 @app.before_request
 def security():
     host = (request.host or "").rsplit(":", 1)[0].strip("[]")
     if _is_loopback(Config.WEB_HOST) and not _is_loopback(host):
+        _intruder(f"A website tried to reach July through the address '{host[:40]}' (DNS-rebinding trick)")
         abort(403)  # DNS rebinding guard
     if request.path.startswith("/api/"):
         if not hmac.compare_digest(request.headers.get("X-July-Token", ""), SESSION_TOKEN):
+            _intruder("Something tried to use July without the secret key")
             abort(401)
 
 
@@ -75,12 +87,16 @@ def headers(resp):
     resp.headers["X-Frame-Options"] = "DENY"
     resp.headers["Referrer-Policy"] = "no-referrer"
     resp.headers["Cache-Control"] = "no-store"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    resp.headers["Cross-Origin-Resource-Policy"] = "same-origin"     # other sites can't load July's files
     return resp
 
 
 @app.get("/")
 def index():
     if Config.WEB_TOKEN and not hmac.compare_digest(request.args.get("key", ""), Config.WEB_TOKEN):
+        _intruder("Someone tried to open the dashboard with a wrong key")
         abort(401)
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     html = html.replace("__TOKEN__", SESSION_TOKEN).replace("__NAME__", Config.USER_NAME)
@@ -186,6 +202,13 @@ def xray_part():
                                       str(d.get("role", ""))))
     except Exception as e:
         return jsonify({"error": str(e)[:200]}), 502
+
+
+@app.get("/api/security")
+def security_log():
+    """The last blocked attempts (newest last)."""
+    from .. import security as sec
+    return jsonify({"log": sec.recent(30)})
 
 
 @app.post("/api/xray/assembly")

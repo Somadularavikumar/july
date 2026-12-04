@@ -38,8 +38,11 @@ def telegram_try_pair(user_id, text):
         return True
     tries = int(db.kv_get("telegram_code_tries", 0) or 0) + 1
     db.kv_set("telegram_code_tries", tries)
-    if tries >= 5:                       # too many wrong codes: make a new one
+    from . import security
+    if tries >= 5:                       # too many wrong codes: the code is thrown away
         db.kv_set("telegram_code", "")
+        security.alert("pair-blocked", f"Telegram user {user_id} got the pairing code wrong 5 times. I cancelled the "
+                       "code. If that wasn't you, someone else found your bot.", source=str(user_id))
     return False
 
 

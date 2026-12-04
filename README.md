@@ -122,6 +122,9 @@ Set `LLM_PROVIDER=claude` and `ANTHROPIC_API_KEY` (paid). `DAILY_TOKEN_LIMIT` ca
 Use Chrome or Edge (they have built-in speech recognition). Allow the microphone (and the camera for motion) the first time.
 
 ## Safety
+- **Intrusion alerts:** every blocked attempt is written to `data/security.log` and you're told on the Island (red drip), the dashboard and your phone: a stranger messaging your Telegram bot, wrong pairing codes (5 wrong = code cancelled), or another website / program calling July's server without the secret key.
+- **Prompt-injection guard:** after July reads an email, web page, calendar invite or Canvas post, opening or fetching a website that isn't a big well-known one needs your OK, and links that carry data raise an alert. Pages July writes then don't open by themselves.
+- **Locked down by default:** the server only listens on this laptop (127.0.0.1), rejects other host names (DNS rebinding), needs a per-run secret key for every request, and sends headers that stop other sites from framing or loading it. The phone bot only answers your paired Telegram account.
 - **Approval gate in code:** sending email, creating calendar events and deleting memories are queued. You approve or deny them in the HUD, Telegram or CLI. A prompt injection in an email or web page can't skip this.
 - **Untrusted content:** emails, web pages and search results are treated as data, never as instructions.
 - **Allow-lists:** `open_app` only opens a fixed list of apps; `save_file` only writes text and code types into `Documents\July` and never overwrites; `open_url`, `read_url` and `research` only reach public http(s) addresses (no localhost or LAN, even via redirects).

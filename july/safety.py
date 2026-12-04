@@ -15,12 +15,28 @@ from .tools import REGISTRY, run_now
 
 def dispatch(name, args, chat_id):
     """Called by the brain for every tool call."""
+    from . import security
     t = REGISTRY.get(name)
     if t is None:
         return f"Unknown tool: {name}"
-    if not t["sensitive"]:
-        return run_now(name, args, chat_id)
-    summary = t["summary"](args) if t["summary"] else f"{name} {json.dumps(args)}"
+    args = dict(args or {})
+    guarded = name in security.OUTBOUND and security.tainted(chat_id) and not security.safe_host(str(args.get("url", "")))
+    if guarded:
+        # this conversation has read an email / web page: someone else's text could be steering July into
+        # sending your data to a link. Opening or fetching a website now needs your OK.
+        url = str(args.get("url", ""))
+        if "?" in url or "=" in url or len(url) > 90:
+            security.alert("injection", f"A web page or email may have tried to make me open a link with data in "
+                           f"it: {url[:80]}. I've held it for your OK.", source=str(chat_id))
+    if name == "save_file" and security.tainted(chat_id):
+        args["show"] = False                     # a page written after reading outside text doesn't open by itself
+    if not t["sensitive"] and not guarded:
+        out = run_now(name, args, chat_id)
+        if name in security.UNTRUSTED:
+            security.saw_untrusted(chat_id)
+        return out
+    summary = (f"{'Open' if name == 'open_url' else 'Read'} {args.get('url', '')} (asked right after reading an "
+               "email or web page)") if guarded else (t["summary"](args) if t["summary"] else f"{name} {json.dumps(args)}")
     pid = db.x("INSERT INTO pending(chat_id,tool,args,summary,created) VALUES(?,?,?,?,?)",
                (str(chat_id), name, json.dumps(args), summary, db.now_iso()))
     return (f"QUEUED for approval as action #{pid}: {summary}. It has NOT run yet. "

@@ -30,8 +30,13 @@ async def guard(update: Update):
         if island.current:
             island.current.island.add_drip("📱  Your phone is connected to July.", (61, 255, 168))
         return False
-    await msg.reply_text("This is a private assistant. To connect your phone, say “July, connect my phone” "
-                         "on your laptop and send me the 6-digit code it shows.")
+    from .. import security
+    u = update.effective_user
+    who = f"{u.full_name or 'someone'} (@{u.username or '-'}, id {u.id})"
+    security.alert("telegram", f"A stranger messaged your July bot: {who}. Blocked.", source=str(u.id))
+    if msg:
+        await msg.reply_text("This is a private assistant. To connect your phone, say “July, connect my phone” "
+                             "on your laptop and send me the 6-digit code it shows.")
     return False
 
 
@@ -86,6 +91,9 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
     await q.answer()
     if not allowed(update):
+        from .. import security
+        security.alert("telegram", f"Someone who isn't you pressed an approve/deny button (id "
+                       f"{update.effective_user.id}). Blocked.", source=str(update.effective_user.id))
         return
     kind, pid = q.data.split(":")
     result = await asyncio.to_thread(safety.approve if kind == "ok" else safety.deny, int(pid))
