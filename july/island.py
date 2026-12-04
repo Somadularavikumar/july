@@ -181,6 +181,12 @@ class Island:
     def wake(self, placeholder="Listening…"):
         self.call(self._set_state, "listen", "", placeholder)
 
+    def peek(self):
+        self.call(self._peek)
+
+    def unpeek(self):
+        self.call(self._unpeek)
+
     def heard(self, text):
         self.call(self._heard, text)
 
@@ -232,6 +238,17 @@ class Island:
             self._mood_until = time.time() + .9
         else:
             self.hide_at = None
+
+    def _peek(self):
+        if self.state in ("hidden", "idle"):
+            self.peek_prev = self.state
+            self._set_state("listen", "", "Listening…")
+
+    def _unpeek(self):
+        prev = getattr(self, "peek_prev", None)
+        if self.state == "listen" and not self.txt and prev:
+            self._set_state(prev)
+        self.peek_prev = None
 
     def _heard(self, text):
         self.txt, self.txt_t = text, time.time()
@@ -413,6 +430,10 @@ class Island:
         self.f_small = _font(["segoeui.ttf"], int(11 * s))
         lut = [0 if v < 96 else 255 if v > 124 else int((v - 96) * 255 / 28) for v in range(256)]
         self.lut = lut
+        self.shadow_lut = [int(v * .38) for v in range(256)]
+        self.glow_lut = [int(v * .9) for v in range(256)]
+        self.rim_r = [7 + v * 26 // 255 for v in range(256)]          # body colour + faint rim light
+        self.rim_b = [10 + v * 26 // 255 for v in range(256)]
         art = Image.new("RGB", (2, 2))
         art.putdata([(255, 95, 210), (160, 100, 255), (200, 80, 230), (122, 92, 255)])
         self.art = art.resize((int(38 * s), int(38 * s)), Image.BILINEAR)
@@ -473,16 +494,39 @@ class Island:
             self._eye(d, g, b.ex + sd * gap + lx, b.ey + ly + off, small, b.mood, color or b.color, bl, alpha)
 
     def _render(self, now):
+        """Draw one frame. Only the area around the blobs is drawn (the rest of the window stays empty and
+        click-through), and the blurry goo is worked out at half resolution: ~10x faster than drawing it all."""
         s, W, H = self.s, self.Wp, self.Hp
         bl = [b for b in self.blobs() if b.w > 1 and b.h > 1]
-        goo = Image.new("L", (W, H), 0)
+        if not bl and not self.pops:
+            return None
+        pad = 26
+        boxes = [b.box() for b in bl] + [(p[0] - 14, p[1] - 50, p[0] + 14, p[1] + 14) for p in self.pops]
+        X0 = max(0, int((min(b[0] for b in boxes) - pad) * s) // 4 * 4)
+        X1 = min(W, int((max(b[2] for b in boxes) + pad) * s) + 1)
+        Y1 = min(H, int((max(b[3] for b in boxes) + pad) * s) + 1)
+        Y0 = 0
+        w, h = X1 - X0, Y1 - Y0
+        if w < 8 or h < 8:
+            return None
+        f = .5                                     # goo resolution
+        sw, sh_ = max(1, int(w * f + 1)), max(1, int(h * f + 1))
+        goo = Image.new("L", (sw, sh_), 0)
         gd = ImageDraw.Draw(goo)
         for b in bl:
             l, t, r, bt = b.box()
-            gd.rounded_rectangle([l * s, t * s, r * s, bt * s], radius=min(b.h, b.w) / 2 * s, fill=255)
-        mask = goo.filter(ImageFilter.GaussianBlur(6 * s)).point(self.lut)
-        shadow = mask.filter(ImageFilter.GaussianBlur(5 * s))
-        rim = ImageChops.subtract(mask, mask.filter(ImageFilter.MinFilter(3)))
+            gd.rounded_rectangle([(l * s - X0) * f, (t * s - Y0) * f, (r * s - X0) * f, (bt * s - Y0) * f],
+                                 radius=min(b.h, b.w) / 2 * s * f, fill=255)
+        small = goo.filter(ImageFilter.GaussianBlur(6 * s * f))
+        full = (int(sw / f), int(sh_ / f))         # >= (w, h)
+        mask = small.resize(full, Image.BILINEAR).crop((0, 0, w, h)).point(self.lut)
+        hard = small.point(self.lut)
+        shadow_s = hard.filter(ImageFilter.GaussianBlur(5 * s * f)).point(self.shadow_lut)
+        shadow = Image.new("L", (w, h), 0)
+        shadow.paste(shadow_s.resize(full, Image.BILINEAR), (0, max(1, int(3 * s))))
+        rim = ImageChops.subtract(hard, hard.filter(ImageFilter.MinFilter(3))).resize(full, Image.BILINEAR).crop((0, 0, w, h))
+        red = rim.point(self.rim_r)
+        frame = Image.merge("RGBA", (red, red, rim.point(self.rim_b), ImageChops.lighter(mask, shadow)))
 
         content = self._content = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
@@ -508,42 +552,35 @@ class Island:
                     text = text[:-2] + "…"
                 d.text(((b.x - b.w / 2 + 40) * s, b.y * s), text, font=self.f_drip, fill=(255, 255, 255, a), anchor="lm")
 
-        # numpy compositing (premultiplied BGRA for UpdateLayeredWindow)
-        m = np.asarray(mask, np.float32) / 255
-        sh = np.zeros_like(m)
-        dy = max(1, int(3 * s))
-        sh[dy:] = np.asarray(shadow, np.float32)[:-dy] / 255 * .38
-        A = m + sh * (1 - m)
-        rgb = np.zeros((H, W, 3), np.float32)
-        rgb += np.array([7, 7, 10], np.float32) * m[..., None]
-        rimf = np.asarray(rim, np.float32)[..., None] / 255 * .10
-        rgb += 255 * rimf * m[..., None]
-        gl = np.asarray(glow.filter(ImageFilter.GaussianBlur(3.5 * s)), np.float32) / 255
-        ct = np.asarray(content, np.float32) / 255
-        for layer, strength in ((gl, .9), (ct, 1.0)):
-            a = layer[..., 3] * m * strength
-            rgb = layer[..., :3] * 255 * a[..., None] + rgb * (1 - a[..., None])
-            A = a + A * (1 - a)
+        # compositing in C (Pillow), only inside the crop box
+        box = (X0, Y0, X1, Y1)
+        gb = glow.getbbox()
+        if gb:                                     # blur only the small area around the eyes
+            gp = int(10 * s)
+            gb = (max(X0, gb[0] - gp), max(Y0, gb[1] - gp), min(X1, gb[2] + gp), min(Y1, gb[3] + gp))
+            if gb[2] > gb[0] and gb[3] > gb[1]:
+                gl = glow.crop(gb).filter(ImageFilter.GaussianBlur(3.5 * s))
+                gx, gy = gb[0] - X0, gb[1] - Y0
+                gl.putalpha(ImageChops.multiply(gl.getchannel("A"),
+                                                mask.crop((gx, gy, gx + gl.width, gy + gl.height)).point(self.glow_lut)))
+                frame.alpha_composite(gl, (gx, gy))
+        ct = content.crop(box)
+        ct.putalpha(ImageChops.multiply(ct.getchannel("A"), mask))
+        frame = Image.alpha_composite(frame, ct)
         if self.pops:
-            pl = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            pl = Image.new("RGBA", (w, h), (0, 0, 0, 0))
             pd = ImageDraw.Draw(pl)
             keep = []
             for p in self.pops:
                 age = now - p[2]
                 if age < 1.1:
                     keep.append(p)
-                    pd.text((p[0] * s, (p[1] - age * 30) * s), p[3], font=self.f_symbig, fill=p[4] + (int(255 * (1 - age / 1.1)),), anchor="mm")
+                    pd.text((p[0] * s - X0, (p[1] - age * 30) * s - Y0), p[3], font=self.f_symbig,
+                            fill=p[4] + (int(255 * (1 - age / 1.1)),), anchor="mm")
             self.pops = keep
-            pa = np.asarray(pl, np.float32) / 255
-            a = pa[..., 3]
-            rgb = pa[..., :3] * 255 * a[..., None] + rgb * (1 - a[..., None])
-            A = a + A * (1 - a)
-        out = np.empty((H, W, 4), np.uint8)
-        out[..., 0] = np.clip(rgb[..., 2], 0, 255)
-        out[..., 1] = np.clip(rgb[..., 1], 0, 255)
-        out[..., 2] = np.clip(rgb[..., 0], 0, 255)
-        out[..., 3] = np.clip(A * 255, 0, 255)
-        return out
+            frame = Image.alpha_composite(frame, pl)
+        r, g_, b_, a = frame.convert("RGBa").split()          # premultiplied, as UpdateLayeredWindow wants
+        return X0, Y0, w, h, Image.merge("RGBA", (b_, g_, r, a)).tobytes()
 
     def _draw_main(self, d, g, now):
         s, m = self.s, self.main
@@ -639,6 +676,9 @@ class Island:
         self.bits = ctypes.c_void_p()
         hbmp = gdi32.CreateDIBSection(self.mdc, ctypes.byref(bmi), 0, ctypes.byref(self.bits), None, 0)
         gdi32.SelectObject(self.mdc, hbmp)
+        self.dib = np.ctypeslib.as_array((ctypes.c_uint8 * (self.Wp * self.Hp * 4)).from_address(self.bits.value)) \
+            .reshape(self.Hp, self.Wp, 4)
+        self.off = (0, 0)
         self.screen = screen
         self.ready.set()
         msg = wt.MSG()
@@ -669,7 +709,8 @@ class Island:
                                    or self.pops or self.music or self.mouse != self.last_mouse
                                    or (self.state == "card" and now - self.body_t < 4))
             self.last_mouse = self.mouse
-            time.sleep(1 / 45 if busy else 1 / 12 if self.shown else .08)
+            frame = 1 / 60 if busy else 1 / 15 if self.shown else .05
+            time.sleep(max(.002, frame - (time.time() - now)))      # steady frame rate, whatever the draw took
 
     def _tick(self, now):
         self._layout(now)
@@ -687,12 +728,17 @@ class Island:
         pt = wt.POINT()
         user32.GetCursorPos(ctypes.byref(pt))
         self.mouse = ((pt.x - self.pos.x) / self.s, (pt.y - self.pos.y) / self.s)
-        buf = self._render(now)
-        ctypes.memmove(self.bits, buf.ctypes.data, buf.nbytes)
-        size, src = wt.SIZE(self.Wp, self.Hp), wt.POINT(0, 0)
+        frame = self._render(now)
+        if frame is None:
+            return
+        x0, y0, w, h, data = frame
+        self.dib[:h, :w] = np.frombuffer(data, np.uint8).reshape(h, w, 4)
+        # the window shrinks to just the drawn area, so the rest of the screen stays clickable
+        pos, size, src = wt.POINT(self.pos.x + x0, self.pos.y + y0), wt.SIZE(w, h), wt.POINT(0, 0)
         blend = BLENDFUNCTION(0, 0, 255, 1)
-        user32.UpdateLayeredWindow(self.hwnd, self.screen, ctypes.byref(self.pos), ctypes.byref(size), self.mdc,
+        user32.UpdateLayeredWindow(self.hwnd, self.screen, ctypes.byref(pos), ctypes.byref(size), self.mdc,
                                    ctypes.byref(src), 0, ctypes.byref(blend), 2)
+        self.off = (x0, y0)
 
     def _wndproc(self, hwnd, msg, wparam, lparam):
         if msg == 0x21:                              # WM_MOUSEACTIVATE -> don't steal focus
@@ -700,7 +746,7 @@ class Island:
         if msg == 0x201:                             # WM_LBUTTONDOWN
             x, y = ctypes.c_short(lparam & 0xFFFF).value, ctypes.c_short((lparam >> 16) & 0xFFFF).value
             try:
-                self._click(x, y)
+                self._click(x + self.off[0], y + self.off[1])
             except Exception as e:
                 print("island click:", e, flush=True)
             return 0
@@ -708,6 +754,66 @@ class Island:
 
 
 # ============================================================== voice: Emma
+class _WFX(ctypes.Structure):
+    _pack_ = 1
+    _fields_ = [("tag", wt.WORD), ("ch", wt.WORD), ("rate", wt.DWORD), ("bps", wt.DWORD), ("align", wt.WORD),
+                ("bits", wt.WORD), ("cb", wt.WORD)]
+
+
+class _MP3WFX(ctypes.Structure):
+    _pack_ = 1
+    _fields_ = [("wfx", _WFX), ("id", wt.WORD), ("flags", wt.DWORD), ("block", wt.WORD), ("fpb", wt.WORD), ("delay", wt.WORD)]
+
+
+class _ACMHDR(ctypes.Structure):
+    _fields_ = [("cbStruct", wt.DWORD), ("fdwStatus", wt.DWORD), ("dwUser", ctypes.c_size_t), ("pbSrc", ctypes.c_void_p),
+                ("cbSrcLength", wt.DWORD), ("cbSrcLengthUsed", wt.DWORD), ("dwSrcUser", ctypes.c_size_t),
+                ("pbDst", ctypes.c_void_p), ("cbDstLength", wt.DWORD), ("cbDstLengthUsed", wt.DWORD),
+                ("dwDstUser", ctypes.c_size_t), ("res", wt.DWORD * (15 if ctypes.sizeof(ctypes.c_void_p) == 8 else 10))]
+
+
+class Mp3Decoder:
+    """Turns Emma's MP3 stream (24 kHz mono) into sound samples as it arrives, using the MP3 decoder built into
+    Windows (no extra downloads). That lets her start talking ~0.5 s after we ask instead of ~2 s."""
+    SRC, DST = 8192, 8192 * 24
+
+    def __init__(self):
+        self.acm = ctypes.WinDLL("msacm32")
+        src = _MP3WFX(_WFX(0x55, 1, 24000, 6000, 1, 0, 12), 1, 2, 144, 1, 0x571)
+        dst = _WFX(1, 1, 24000, 48000, 2, 16, 0)
+        self.h = ctypes.c_void_p()
+        if self.acm.acmStreamOpen(ctypes.byref(self.h), None, ctypes.byref(src), ctypes.byref(dst), None, None, None, 0):
+            raise OSError("no MP3 decoder")
+        self.sbuf, self.dbuf = ctypes.create_string_buffer(self.SRC), ctypes.create_string_buffer(self.DST)
+        self.hdr = _ACMHDR(cbStruct=ctypes.sizeof(_ACMHDR), pbSrc=ctypes.cast(self.sbuf, ctypes.c_void_p), cbSrcLength=self.SRC,
+                           pbDst=ctypes.cast(self.dbuf, ctypes.c_void_p), cbDstLength=self.DST)
+        if self.acm.acmStreamPrepareHeader(self.h, ctypes.byref(self.hdr), 0):
+            self.acm.acmStreamClose(self.h, 0)
+            raise OSError("MP3 decoder setup failed")
+        self.pending = b""
+
+    def feed(self, data, final=False):
+        self.pending += data
+        out = []
+        while self.pending and (len(self.pending) >= 1024 or final):
+            n = min(len(self.pending), self.SRC)
+            ctypes.memmove(self.sbuf, self.pending, n)
+            self.hdr.cbSrcLength = n
+            self.acm.acmStreamConvert(self.h, ctypes.byref(self.hdr), 0x4 | (0x20 if final else 0))
+            used = self.hdr.cbSrcLengthUsed
+            if self.hdr.cbDstLengthUsed:
+                out.append(self.dbuf.raw[:self.hdr.cbDstLengthUsed])
+            self.pending = self.pending[used:]
+            if used == 0:
+                break
+        return b"".join(out)
+
+    def close(self):
+        self.hdr.cbSrcLength = self.SRC
+        self.acm.acmStreamUnprepareHeader(self.h, ctypes.byref(self.hdr), 0)
+        self.acm.acmStreamClose(self.h, 0)
+
+
 class Speaker:
     VOICE = "en-US-EmmaMultilingualNeural"
 
@@ -715,12 +821,77 @@ class Speaker:
         self.lock = threading.Lock()
         self.dir = Path(tempfile.gettempdir()) / "july-voice"
         self.dir.mkdir(exist_ok=True)
+        self.streaming = True
+
+    def _stream(self, text):
+        """Play Emma while her audio is still downloading."""
+        import asyncio
+
+        import edge_tts
+        import sounddevice as sd
+        chunks, done, err = queue.Queue(), object(), []
+
+        def fetch():
+            dec = Mp3Decoder()
+            try:
+                async def go():
+                    async for c in edge_tts.Communicate(text, self.VOICE, rate="+4%").stream():
+                        if c["type"] == "audio":
+                            pcm = dec.feed(c["data"])
+                            if pcm:
+                                chunks.put(pcm)
+                    chunks.put(dec.feed(b"", final=True))
+                asyncio.run(go())
+            except Exception as e:
+                err.append(e)
+            finally:
+                dec.close()
+                chunks.put(done)
+
+        threading.Thread(target=fetch, daemon=True, name="emma").start()
+        buf, started, stream = b"", False, None
+        try:
+            while True:
+                try:
+                    item = chunks.get(timeout=8)
+                except queue.Empty:
+                    raise TimeoutError("voice timed out")
+                if item is done:
+                    break
+                buf += item
+                if not started and len(buf) >= 24000 * 2 * .25:      # ~0.25 s cushion, then start playing
+                    stream = sd.RawOutputStream(samplerate=24000, channels=1, dtype="int16")
+                    stream.start()
+                    started = True
+                if started and buf:
+                    stream.write(buf)
+                    buf = b""
+            if err and not started:
+                raise err[0]
+            if buf or started:
+                if stream is None:
+                    stream = sd.RawOutputStream(samplerate=24000, channels=1, dtype="int16")
+                    stream.start()
+                stream.write(buf + b"\0" * 4800)                       # + 0.1 s so the last word isn't clipped
+        finally:
+            if stream is not None:
+                stream.stop()                                      # waits until everything has been heard
+                stream.close()
+        return started or bool(buf)
 
     def say(self, text):
         text = text.strip()
         if not text:
             return
         with self.lock:
+            if self.streaming:
+                try:
+                    if self._stream(text):
+                        return
+                except Exception as e:
+                    print("Streaming voice failed, using the slower way:", e, flush=True)
+                    if isinstance(e, OSError) and "decoder" in str(e):
+                        self.streaming = False             # this PC has no MP3 decoder: don't try again
             path = self.dir / f"say{int(time.time() * 1000)}.mp3"
             try:
                 import asyncio
@@ -766,6 +937,33 @@ def spoken(reply):
     return out or text[:230]
 
 
+def trim(audio, thr, rate=16000, block=320):
+    """Cut silence before and after the words (keeps 0.25 s either side): faster upload, cleaner transcript."""
+    n = len(audio) // block
+    if n < 3:
+        return audio
+    rms = np.sqrt((audio[: n * block].reshape(n, block) ** 2).mean(axis=1))
+    loud = np.nonzero(rms > thr)[0]
+    if not len(loud):
+        return audio
+    keep = int(.25 * rate / block)
+    a, b = max(0, loud[0] - keep), min(n, loud[-1] + 1 + keep)
+    return audio[a * block: b * block]
+
+
+LOCAL = [r"\b(open|show|launch|bring up|start)\b.*\bdashboard\b",
+         r"timer for (\d+|[a-z-]+)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)",
+         r"^(pause|stop|resume|unpause)( the)?( music| song| it)?$|^(play|resume) (the )?music$|\b(pause|stop) (the )?(music|song)\b",
+         r"\b(next|skip)( the)? (song|track)\b|^(next|skip)$",
+         r"\bprevious (song|track)\b|^(previous|go back)$"]
+
+
+def is_local(text):
+    """True for the simple commands the Island handles itself without asking Gemini."""
+    t = re.sub(r"^(hey |ok |okay )?(july|julie)[,.!]?\s*", "", (text or "").lower().strip(" .!?"))
+    return bool(t) and any(re.search(p, t) for p in LOCAL)
+
+
 def topic(text, tools):
     t = text.lower() + " " + " ".join(tools)
     if re.search(r"weather|rain|snow|temperature|forecast", t):
@@ -797,6 +995,23 @@ class Companion:
         if claps <= 0:
             self.listener.clap = lambda t: None
         self.listener.on_level = self.island.set_level
+        if Config.VOICE_TO_OPEN:
+            self.listener.on_hint = self.on_hint
+            self.listener.on_unhint = self.on_unhint
+        self.peek_t = 0
+
+    # ---------- "Jul…" -> pop up straight away, confirm when the sentence ends ----------
+    def on_hint(self):
+        if self.busy or self.dash:
+            return
+        self.peek_t = t = time.time()
+        self.island.peek()
+        threading.Timer(15, lambda: self.peek_t == t and not self.busy and self.on_unhint()).start()
+
+    def on_unhint(self):
+        if self.peek_t and not self.busy:
+            self.peek_t = 0
+            self.island.unpeek()
 
     def start(self):
         threading.Thread(target=self.island.run, daemon=True, name="island").start()
@@ -849,25 +1064,26 @@ class Companion:
         if self.busy or self.dash:
             return
         self.busy = True
+        self.peek_t = 0
         self.island.wake()
         if after is not None and self.listener.voiced(after) > .35:
             threading.Thread(target=self.process, args=(after,), daemon=True).start()
         else:
-            self.listener.start_capture(self.process)
+            self.listener.start_capture(lambda a: self.process(a, offline=self.listener.heard_text))
 
-    def process(self, audio, follow=False):
+    def process(self, audio, follow=False, offline=None):
         try:
             if audio is None:
                 self.island.idle()
                 return
             self.island.think()
-            text = self.stt(audio)
+            text = self.stt(audio, offline)
             text = re.sub(r"^(hey |ok |okay )?(july|julie)[,.!]?\s*", "", text.strip(), flags=re.I)
+            text = re.sub(r",?\s*(july|julie)([.!?]?)$", lambda m: m.group(2), text, flags=re.I)   # "..., July?" -> "...?"
             if len(re.sub(r"[^a-z0-9]", "", text.lower())) < 2:
                 self.island.idle()
                 return
-            self.island.heard(text)
-            time.sleep(min(1.2, .028 * len(text) + .2))
+            self.island.heard(text)                  # shows what was heard while she works on the answer
             if self.local(text):
                 return
             self.island.think()
@@ -887,10 +1103,10 @@ class Companion:
             if len(reply) > 400 or "```" in reply:
                 self.island.add_drip("The full answer is in your dashboard.", BLUE)
             self._say(line)
-            time.sleep(1.0)
+            time.sleep(.3)
             # follow-up without saying "July" again
             self.island.wake("Anything else?")
-            self.listener.start_capture(lambda a: self.process(a, follow=True), wait=4.5)
+            self.listener.start_capture(lambda a: self.process(a, follow=True, offline=self.listener.heard_text), wait=4.5)
             return "follow"
         finally:
             if not getattr(self.listener, "capture", None):
@@ -902,7 +1118,35 @@ class Companion:
             q = (args or {}).get("query", "Music") if isinstance(args, dict) else "Music"
             self.island.start_music(str(q).title()[:40])
 
-    def stt(self, audio):
+    def stt(self, audio, offline=None):
+        """Speech to text. Gemini (accurate) and the offline model (instant) run at the same time; simple
+        commands the Island handles itself ("open dashboard", timers, music) go with the offline result."""
+        audio = trim(audio, self.listener._speech_thr())
+        result, ready = {}, threading.Event()
+        gemini = hasattr(self.B, "_generate") and hasattr(self.B, "client")
+
+        def online():
+            try:
+                result["g"] = self._gemini_stt(audio)
+            except Exception as e:
+                print("Gemini transcription failed, using offline:", e, flush=True)
+            ready.set()
+
+        if gemini:
+            threading.Thread(target=online, daemon=True).start()
+        try:
+            if offline is None:                      # (already transcribed live while recording)
+                offline = self.listener.transcribe(audio)
+        except Exception as e:
+            print("offline transcription:", e, flush=True)
+        offline = offline or ""
+        if not gemini or is_local(offline):
+            return offline
+        ready.wait(10)
+        return result.get("g") if result.get("g") is not None else offline
+
+    def _gemini_stt(self, audio):
+        from google.genai import types
         wav = io.BytesIO()
         gain = 0.9 / max(float(np.max(np.abs(audio))), 1e-4)
         with wave.open(wav, "wb") as w:
@@ -910,18 +1154,19 @@ class Companion:
             w.setsampwidth(2)
             w.setframerate(16000)
             w.writeframes(np.clip(audio * gain * 32767, -32768, 32767).astype("<i2").tobytes())
-        if hasattr(self.B, "_generate") and hasattr(self.B, "client"):
-            try:
-                from google.genai import types
-                r = self.B._generate([types.Content(role="user", parts=[
-                    types.Part.from_bytes(data=wav.getvalue(), mime_type="audio/wav"),
-                    types.Part(text="Transcribe this short spoken command to an assistant named July, exactly as said, in "
-                                    "English. Reply with only the words. If there is no clear speech reply with nothing.")])],
-                    types.GenerateContentConfig(max_output_tokens=120, temperature=0))
-                return (r.text or "").strip().strip('"')
-            except Exception as e:
-                print("Gemini transcription failed, using offline:", e, flush=True)
-        return self.listener.transcribe(audio)
+        contents = [types.Content(role="user", parts=[
+            types.Part.from_bytes(data=wav.getvalue(), mime_type="audio/wav"),
+            types.Part(text="Transcribe this short spoken request to a voice assistant exactly as said, in "
+                            "English, with normal punctuation. Typical requests: weather, timers, reminders, music, "
+                            "emails, calendar, homework, opening apps or the dashboard. Reply with only the words. "
+                            "If there is no clear speech, reply with nothing.")])]
+        try:   # no "thinking" for transcription: ~0.6 s instead of ~1.4 s
+            cfg = types.GenerateContentConfig(max_output_tokens=120, temperature=0,
+                                              thinking_config=types.ThinkingConfig(thinking_budget=0))
+            r = self.B._generate(contents, cfg)
+        except Exception:
+            r = self.B._generate(contents, types.GenerateContentConfig(max_output_tokens=120, temperature=0))
+        return (r.text or "").strip().strip('"')
 
     # ---------- things the Island does itself ----------
     def local(self, text):
