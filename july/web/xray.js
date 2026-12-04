@@ -190,16 +190,22 @@ function loadHands(){
 
 /* ---------------- 3D scene ---------------- */
 let renderer, scene, camera, root, shellGroup, partsGroup, raycaster, AMBER;
+const SAFE = `vec3 safeN(vec3 v){ float l = length(v); return l > 1e-6 ? v / l : vec3(0., 0., 1.); }
+  vec4 finite(vec4 c){ return (any(isnan(c)) || any(isinf(c))) ? vec4(0.) : min(c, vec4(8.)); }
+  `;
 const HOLO_V = `varying vec3 vN; varying vec3 vV;
-  void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`;
+  vec3 safeN(vec3 v){ float l = length(v); return l > 1e-6 ? v / l : vec3(0., 0., 1.); }
+  void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.); vN = safeN(normalMatrix * normal); vV = safeN(-mv.xyz); gl_Position = projectionMatrix * mv; }`;
 const HOLO_F = `uniform vec3 color; uniform float opacity; uniform float time; uniform float hi; varying vec3 vN; varying vec3 vV;
-  void main(){ float f = pow(1. - abs(dot(normalize(vN), normalize(vV))), 2.2);
+  ` + SAFE + `
+  void main(){ float f = pow(clamp(1. - abs(dot(safeN(vN), safeN(vV))), 0., 1.), 2.2);
     float scan = .82 + .18 * sin(gl_FragCoord.y * .9 - time * 7.);
     float a = (.07 + f * .85 + hi * .28) * opacity * scan;
     vec3 c = mix(color, vec3(1., .74, .3), hi * .85);
-    gl_FragColor = vec4(c * (1. + hi * .5) + f * .25, a); }`;
+    gl_FragColor = finite(vec4(c * (1. + hi * .5) + f * .25, clamp(a, 0., 1.))); }`;
 const PHOTO_V = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`;
 const PHOTO_F = `uniform sampler2D map; uniform float opacity; uniform float time; uniform float build; uniform float depth; varying vec2 vUv;
+  ` + SAFE + `
   void main(){
     if (vUv.y > build + .002) discard;
     vec4 t = texture2D(map, vUv); float l = dot(t.rgb, vec3(.3, .59, .11));
@@ -207,15 +213,16 @@ const PHOTO_F = `uniform sampler2D map; uniform float opacity; uniform float tim
     float scan = .78 + .22 * sin(vUv.y * 380. - time * 8.);
     float flick = .93 + .07 * sin(time * 37.) * sin(time * 13.);
     vec3 c = mix(vec3(.02, .3, .55), vec3(.45, .88, 1.), l); c = mix(c, t.rgb, .22);
-    float line = smoothstep(.012, 0., abs(vUv.y - build)) * step(build, .999);
+    float line = (1. - smoothstep(0., .012, abs(vUv.y - build))) * step(build, .999);
     float a = (.14 + l * .42) * edge * scan * flick * opacity * (1. - depth * .6) + line * edge;
-    gl_FragColor = vec4(c + line * vec3(.4, 1., 1.), a); }`;
+    gl_FragColor = finite(vec4(c + line * vec3(.4, 1., 1.), clamp(a, 0., 1.))); }`;
 
 const BEAM_F = `uniform float time; uniform float opacity; varying vec2 vUv;
-  void main(){ float up = vUv.y; float fade = pow(1. - up, 1.6);
+  ` + SAFE + `
+  void main(){ float up = clamp(vUv.y, 0., 1.); float fade = pow(1. - up, 1.6);
     float rays = .55 + .45 * sin(vUv.x * 6.2831 * 24. + time * .8) * sin(vUv.x * 6.2831 * 7. - time * .5);
     float scan = .7 + .3 * sin(up * 60. - time * 5.);
-    gl_FragColor = vec4(vec3(.15, .75, 1.), fade * rays * scan * .16 * opacity); }`;
+    gl_FragColor = finite(vec4(vec3(.15, .75, 1.), clamp(fade * rays * scan * .16 * opacity, 0., 1.))); }`;
 
 /* HUD rings: tick-mark circles and arc segments that slowly turn around the hologram */
 function ticksRing(r, n, len, color, opacity){
@@ -484,9 +491,11 @@ function pinchDown(){
   XR.grab = { p, t: now, x: XR.cur.x, y: XR.cur.y, moved: false, armed: false };
   if (p && p.mode === "model") pickUp(p);
 }
+// a picked-up part grows a little, but a big one (like the whole outer shell) never fills the screen
+const fit = (p, want, most) => Math.min(want, most / Math.max(p.size.x, p.size.y, p.size.z, .01));
 function pickUp(p){
   scene.attach(p.g); p.mode = "held"; p.dist = camera.position.distanceTo(p.g.getWorldPosition(_v()));
-  p.scaleT = 1.6; if (p.card){ p.card.remove(); p.card = null; } XR.auto = false;
+  p.scaleT = fit(p, 1.6, 1.1); if (p.card){ p.card.remove(); p.card = null; } XR.auto = false;
 }
 function pinchMove(){
   const g = XR.grab; if (!g || !g.p) return;
@@ -494,7 +503,7 @@ function pinchMove(){
   if (g.p.mode === "docked" && !g.moved){
     const k = clamp((performance.now() - g.t - 150) / 550);
     $x("#xrCursor").style.setProperty("--p", (k * 100).toFixed(0) + "%");
-    if (k >= 1 && !g.armed){ g.armed = true; g.p.scaleT = 2.1; hint("✋ OPEN YOUR HAND"); }
+    if (k >= 1 && !g.armed){ g.armed = true; g.p.scaleT = fit(g.p, 2.1, 1.4); hint("✋ OPEN YOUR HAND"); }
   }
 }
 function pinchUp(){
@@ -505,7 +514,7 @@ function pinchUp(){
   else if (p.mode === "docked"){ if (g.armed) expand(p); else if (XR.cur.src === "hand" && performance.now() - g.t < 380) putBack(p); }
 }
 function dock(p){
-  p.mode = "docked"; p.dock.copy(p.g.position); p.scaleT = 1.5;
+  p.mode = "docked"; p.dock.copy(p.g.position); p.scaleT = fit(p, 1.5, 1.0);
   const c = document.createElement("div"); c.className = "xrCard"; p.card = c; $x("#xrLabels").appendChild(c);
   fillCard(p); loadInfo(p).then(() => fillCard(p));
 }
@@ -549,7 +558,7 @@ function renderPanel(p, fresh){
 function speakPart(p){ const i = p.info; if (i && !i.error && voiceOn) speak(`${i.title}. ${i.what}`); }
 function closePanel(){
   const p = XR.expanded; XR.expanded = null; $x("#xrPanel").classList.remove("on");
-  if (p){ p.mode = "docked"; p.scaleT = 1.5; const c = document.createElement("div"); c.className = "xrCard"; p.card = c; $x("#xrLabels").appendChild(c); fillCard(p); }
+  if (p){ p.mode = "docked"; p.scaleT = fit(p, 1.5, 1.0); const c = document.createElement("div"); c.className = "xrCard"; p.card = c; $x("#xrLabels").appendChild(c); fillCard(p); }
   try { speechSynthesis.cancel(); } catch (e){}
 }
 

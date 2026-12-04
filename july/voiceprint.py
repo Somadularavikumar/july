@@ -163,7 +163,12 @@ def judge(voice, adapt=True):
     v = v / (np.linalg.norm(v) + 1e-9)
     ref = np.array(p["vec"], dtype=np.float32)
     score = float(v @ ref)
-    need = p["thr"] - (0.08 if secs < 1.0 else 0.0)
+    if secs < 1.0:
+        # under a second of speech ("Hey July", "stop") can't be told apart reliably (measured: the owner's own
+        # short phrases scored 0.13-0.40, same as strangers), so don't guess: let it through, judge the real command
+        print(f"[voice lock] score={score:.2f} speech={secs:.1f}s -> too short to judge, allowed", flush=True)
+        return None, score
+    need = p["thr"] - (0.04 if secs < 1.5 else 0.0)
     ok = score >= need
     print(f"[voice lock] score={score:.2f} need={need:.2f} speech={secs:.1f}s -> {'you' if ok else 'NOT you'}", flush=True)
     if adapt and ok and score >= p["thr"] + 0.06 and secs >= 1.5:

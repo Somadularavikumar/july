@@ -319,6 +319,7 @@ body.locked .lockscreen{display:grid}
 .pinchRipple{position:fixed;z-index:199;width:20px;height:20px;margin:-10px 0 0 -10px;border:2px solid var(--ok);border-radius:50%;pointer-events:none;animation:ripple .5s ease-out forwards}
 @keyframes ripple{to{transform:scale(3.5);opacity:0}}
 @media (max-width:1100px){.center{width:calc(100vw - 170px)}}
+.camFix{margin-left:10px;background:none;border:1px solid rgba(255,195,90,.6);color:#ffc35a;font:600 10px var(--hud);letter-spacing:.14em;padding:3px 9px;cursor:pointer}
 #voiceLearn{position:fixed;inset:0;z-index:400;display:flex;align-items:center;justify-content:center;background:rgba(1,6,10,.88);backdrop-filter:blur(6px)}
 #voiceLearn .vl{max-width:720px;padding:34px 40px;border:1px solid rgba(0,229,255,.45);background:rgba(4,20,30,.92);box-shadow:0 0 40px rgba(0,229,255,.18);text-align:center}
 #voiceLearn .k{font:600 12px var(--hud);letter-spacing:.32em;color:#00e5ff;margin-bottom:18px}
@@ -478,7 +479,16 @@ const api = (path, body) => fetch(path, {
   method: body ? "POST" : "GET",
   headers: {"X-July-Token": TOKEN, "Content-Type": "application/json"},
   body: body ? JSON.stringify(body) : undefined
-}).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
+}).then(r => { if (r.status === 401) staleKey(); if (!r.ok) throw new Error(r.status); return r.json(); });
+// July was restarted while this window stayed open: her new session key only comes with a fresh page, so reload
+// (at most once every 30 s, so a real problem can't turn into a reload loop)
+function staleKey(){
+  const last = +sessionStorage.getItem("july.rekey") || 0;
+  if (Date.now() - last < 30000) return;
+  sessionStorage.setItem("july.rekey", Date.now());
+  const u = new URL(location.href); u.searchParams.set("noboot", "1"); u.searchParams.delete("scan");
+  setTimeout(() => location.replace(u.toString()), 300);
+}
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const mdInline = s => esc(s)
   .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
@@ -819,6 +829,8 @@ void main(){
 
 /* ---------------- motion sensor (webcam, processed locally) ---------------- */
 const AWAY_AFTER = 2 * 60 * 1000;   // dim the HUD after 2 min with nobody around
+let lastInput = Date.now();
+["keydown", "pointermove", "pointerdown", "wheel"].forEach(ev => addEventListener(ev, () => { lastInput = Date.now(); }, { passive: true }));
 const GREET_AFTER = 60 * 1000;      // say "welcome back" if you were away at least 1 min
 (function(){
   const view = $("#motionView"), vctx = view.getContext("2d");
@@ -863,6 +875,9 @@ const GREET_AFTER = 60 * 1000;      // say "welcome back" if you were away at le
       if (!motion.present) arrived(now);
       motion.lastSeen = now; motion.present = true;
     }
+    // sitting still isn't leaving: talking, typing, an open X-Ray scan or July working all count as "you're here"
+    const busyHere = window.XRAY_OPEN || busy || orb.state !== "idle" || now - lastHeard < 15000 || now - lastInput < 15000;
+    if (busyHere){ if (!motion.present) arrived(now); motion.lastSeen = now; motion.present = true; }
     if (motion.present && now - motion.lastSeen > AWAY_AFTER){ motion.present = false; motion.awaySince = motion.lastSeen; left(); }
     $("#motionPct").textContent = Math.round(Math.min(100, motion.level*400)) + "%";
     $("#motionBar").style.width = Math.min(100, motion.level*400) + "%";
@@ -884,11 +899,12 @@ const GREET_AFTER = 60 * 1000;      // say "welcome back" if you were away at le
   function left(){ document.body.classList.add("away"); addMsg("sys", "NO MOTION — AWAY MODE"); }
 
   async function start(){
-    try {
-      motion.stream = await navigator.mediaDevices.getUserMedia({video: {width: 320, height: 240, facingMode: "user"}, audio: false});
-    } catch (e){
-      addMsg("sys", "CAMERA BLOCKED OR NOT FOUND — ALLOW IT IN THE BROWSER"); localStorage.removeItem("july.motion"); return stop();
+    let err = null;
+    for (let i = 0; i < 4; i++){            // a camera that's busy or just being released often works a moment later
+      try { motion.stream = await navigator.mediaDevices.getUserMedia({video: {width: 320, height: 240, facingMode: "user"}, audio: false}); err = null; break; }
+      catch (e){ err = e; if (e.name === "NotAllowedError" || e.name === "SecurityError") break; await sleep(1200); }
     }
+    if (err){ cameraProblem(err); return stop(); }
     video.srcObject = motion.stream; await video.play();
     motion.on = true; motion.present = true; motion.lastSeen = Date.now(); prev = null;
     timer = setInterval(process, 100);   // 10 checks per second
@@ -925,6 +941,19 @@ function hint(text){
   $(".core").appendChild(h); setTimeout(() => h.remove(), 1400);
 }
 function chip(id, on, label){ const c = $("#" + id); if (!c) return; c.classList.toggle("on", on); c.querySelector("b").textContent = label; }
+// say exactly what's wrong with the camera, with a button that opens the right Windows setting
+let camWarned = 0;
+function cameraProblem(e){
+  dbg("camera: " + e.name + " " + e.message);
+  if (Date.now() - camWarned < 20000) return;
+  camWarned = Date.now();
+  const why = {NotAllowedError: "CAMERA IS SWITCHED OFF FOR APPS IN WINDOWS (OR BLOCKED FOR JULY)",
+               NotReadableError: "ANOTHER APP IS USING THE CAMERA — CLOSE TEAMS / ZOOM / CAMERA AND TRY AGAIN",
+               NotFoundError: "NO CAMERA FOUND — IS IT PLUGGED IN OR TURNED OFF WITH A KEY / SHUTTER?",
+               OverconstrainedError: "THE CAMERA DIDN'T ACCEPT THE SETTINGS — TRY AGAIN"}[e.name] || "CAMERA DIDN'T START — " + e.name;
+  addMsg("sys", esc(why) + ` <button class="camFix" type="button">OPEN CAMERA SETTINGS</button>`);
+  document.querySelectorAll(".camFix").forEach(b => b.onclick = () => api("/api/settings/camera", {}).catch(() => {}));
+}
 async function ensureCamera(){
   if (!motion.on){ motion.start(); for (let i = 0; i < 60 && !motion.on; i++) await sleep(150); }
   for (let i = 0; i < 40 && motion.on && motion.video.readyState < 2; i++) await sleep(100);
@@ -1520,6 +1549,7 @@ async function send(text, voice = false, how = ""){
     if ((r.tools || []).includes("play_music")) vizOn(15);
     addMsg("j", md(r.reply), r.tools);
     if (voiceOn) await speak(r.reply); else setState("idle");
+    if (EARS && voice) listenNext(true, followMs > 10000 ? 8 : 4.5);
     (r.pending || []).forEach(queueApproval);
     if (!voiceOn) followUntil = Date.now() + followMs;
     refresh();
@@ -1564,9 +1594,9 @@ function speak(text){
     const u = new SpeechSynthesisUtterance(clean);
     if (voicePick) u.voice = voicePick; u.rate = 1.1; u.pitch = 1.0;
     stopRec();
-    u.onstart = () => { setState("speaking"); if (VLOCK) api("/api/voice/speaking", {on: true}).catch(() => {}); };
+    u.onstart = () => { setState("speaking"); if (VLOCK || EARS) api("/api/voice/speaking", {on: true}).catch(() => {}); };
     u.addEventListener("error", e => dbg("voice error: " + e.error));
-    u.onend = u.onerror = () => { if (VLOCK) api("/api/voice/speaking", {on: false}).catch(() => {}); setState("idle"); followUntil = Date.now() + followMs; res(); if (wakeOn) startRec(); };
+    u.onend = u.onerror = () => { if (VLOCK || EARS) api("/api/voice/speaking", {on: false}).catch(() => {}); setState("idle"); followUntil = Date.now() + followMs; res(); if (wakeOn) startRec(); };
     speechSynthesis.cancel(); speechSynthesis.speak(u);
   });
 }
@@ -1575,14 +1605,16 @@ function speak(text){
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null, recOn = false, wakeOn = !!SR, armed = false, micStream = null, analyser = null;
 async function meter(){
-  if (analyser) return;
+  if (analyser || EARS) return;
   try {
     micStream = await navigator.mediaDevices.getUserMedia({audio: true});
+    if (EARS){ releaseMic(); return; }          // July's ears took over while we were waiting
     const ac = new AudioContext(), src = ac.createMediaStreamSource(micStream);
-    analyser = ac.createAnalyser(); analyser.fftSize = 256; src.connect(analyser);
-    const buf = new Uint8Array(analyser.frequencyBinCount);
+    const an = analyser = ac.createAnalyser(); an.fftSize = 256; src.connect(an);
+    const buf = new Uint8Array(an.frequencyBinCount);
     (function loop(){
-      analyser.getByteFrequencyData(buf);
+      if (analyser !== an){ ac.close().catch(() => {}); return; }   // mic released: stop
+      an.getByteFrequencyData(buf);
       FREQ = buf;
       const v = buf.reduce((a, b) => a + b, 0) / buf.length / 128;
       if (orb.state === "listening") orb.target = Math.min(0.9, v * 1.6);
@@ -1597,8 +1629,28 @@ function dbg(msg){ fetch("/api/log", {method: "POST", headers: {"X-July-Token": 
 const WAKE_RE = /\b(?:hey |hi |ok |okay )?(?:july|julie|jolie|julia|jule|joly|juli|julee|julai|jewel?ly|dooly|duly)\b[,.!?]?\s*(.*)/i;
 let lastHeard = 0;
 /* ---- voice lock: only answer the owner's voice ---- */
-let VLOCK = false, speechStart = 0, enrolling = false;
-api("/api/voice/status").then(v => { VLOCK = !!v.active; }).catch(() => {});
+let VLOCK = false, speechStart = 0, enrolling = false, EARS = false, earsKnown = false;
+// July's own listener (offline "July" + her speech-to-text) hears you while this window is open and hands over
+// your words; the browser's online speech service is only a fallback (it's often blocked or down)
+// While this window holds the microphone, Windows hands July's own listener only silence on this laptop,
+// so with July's ears in charge the page lets go of the mic completely (orb level meter included).
+function releaseMic(){
+  if (micStream){ micStream.getTracks().forEach(t => t.stop()); micStream = null; }
+  analyser = null;
+}
+function checkEars(){
+  api("/api/voice/status").then(v => {
+    earsKnown = true;
+    VLOCK = !!v.active;
+    const ears = !!v.ears;
+    if (ears === EARS) return;
+    EARS = ears;
+    if (EARS){ wakeOn = false; stopRec(); releaseMic(); if (!busy) $("#interim").textContent = "LISTENING — SAY “JULY …”"; dbg("ears: july listener"); }
+    else { wakeOn = !!SR; dbg("ears: browser speech (july listener not running)"); if (wakeOn) startRec(); }
+  }).catch(() => { earsKnown = true; });
+}
+checkEars(); setInterval(checkEars, 10000);      // switches over by itself if July's listener starts or stops
+const listenNext = (follow = true, wait = 4.5) => api("/api/voice/listen", {follow, wait}).catch(() => {});
 async function ownerSpeaking(){
   // always ask July (the lock may have been switched on from the Island after this page opened)
   try {
@@ -1691,7 +1743,8 @@ function makeRec(){
   return r;
 }
 function startRec(){
-  if (!SR || recOn || rec) return;
+  if (!SR || recOn || rec || EARS) return;     // July's own listener is hearing for us
+  if (!earsKnown){ setTimeout(() => { if (wakeOn) startRec(); }, 400); return; }   // don't grab the mic before we know
   meter(); rec = makeRec(); recOn = true;
   try { rec.start(); } catch (e) { dbg("start failed: " + e.message); rec = null; recOn = false; }
 }
@@ -1704,6 +1757,7 @@ setInterval(() => {
   if (wakeOn && !recOn && !busy && !speechSynthesis.speaking && orb.state !== "speaking") startRec();
 }, 1500);
 $("#micBtn").onclick = () => {          // talk right now without saying "July"
+  if (EARS){ speechSynthesis.cancel(); setState("listening"); return listenNext(false, 6); }
   if (!SR) return addMsg("sys", "VOICE INPUT NEEDS CHROME OR EDGE");
   speechSynthesis.cancel(); wakeOn = true; armed = true; setState("listening"); startRec();
 };
@@ -1831,8 +1885,18 @@ refresh(); setInterval(refresh, 5000);
 // one-shot requests from the desktop Island (e.g. "July, scan this" while this window is already open)
 setInterval(async () => {
   let a; try { a = await api("/api/actions"); } catch (e) { return; }
-  if (a.includes("scan") && window.XRAY){ if (XRAY.isOpen()) XRAY.command("scan again"); else XRAY.start(); }
-}, 600);
+  for (const x of a){
+    if (x === "scan"){ if (window.XRAY){ if (XRAY.isOpen()) XRAY.command("scan again"); else XRAY.start(); } continue; }
+    if (!x || !x.t || enrolling) continue;
+    if (x.t === "listening"){ speechSynthesis.cancel(); setState("listening"); $("#interim").textContent = x.follow ? "LISTENING…" : "YES? I'M LISTENING…"; if (!x.follow) galaxy.shoot(); }
+    else if (x.t === "thinking"){ if (!busy) setState("thinking"); }
+    else if (x.t === "heard"){ $("#interim").textContent = ""; dbg("heard: " + x.text); send(x.text, true, x.follow ? "follow" : ""); }
+    else if (x.t === "yes"){ if (voiceOn) speak("Yes?").then(() => listenNext(false, 6)); else listenNext(false, 6); }
+    else if (x.t === "mic"){ addMsg("sys", esc(x.text.toUpperCase())); }
+    else if (x.t === "locked"){ $("#interim").textContent = "🔒 NOT YOUR VOICE — IGNORED"; setState("idle"); }
+    else if (x.t === "idle"){ if (!busy && orb.state !== "speaking") setState("idle"); $("#interim").textContent = EARS ? "LISTENING — SAY “JULY …”" : ""; }
+  }
+}, 300);
 </script>
 <script type="module" src="/static/xray.js"></script>
 </body>

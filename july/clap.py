@@ -55,6 +55,10 @@ class ClapListener(threading.Thread):
         self._vrec = None
         self._flush = False                         # someone wants the current utterance's voiceprint right now
         self.heard_voice = None                     # (voiceprint, seconds) of the last recorded command
+        # dead-mic watch: a mic switched off in hardware (e.g. a mute key) still "works" but only gives silence
+        self.on_mic = None                          # callback(True/False) when the mic goes silent / comes back
+        self.mic_dead = False
+        self._heard_t = time.time()
         ClapListener.active = self
 
     # ---------- main loop ----------
@@ -73,6 +77,7 @@ class ClapListener(threading.Thread):
                     while True:
                         block, _ = stream.read(BLOCK)
                         x = np.asarray(block[:, 0])
+                        self._mic_watch(x)
                         if self.capture is not None:
                             self._record(x)
                         elif not self.mute:
@@ -80,6 +85,8 @@ class ClapListener(threading.Thread):
                             self.ring.append(x.copy())
                             if not self.paused:
                                 self.feed(x, now)
+                            else:
+                                self._levels(x)              # keep "how loud is speech here" up to date
                             self._voice(x, now)              # (runs while the dashboard is open too)
                         elif self._utt is not None:
                             self._utt = None                 # July started talking: drop the half-heard bit
@@ -113,6 +120,36 @@ class ClapListener(threading.Thread):
         if DEBUG and peak > self.ambient * 8 and now - self._dbg_t > 0.3:
             self._dbg_t = now
             print(f"[sound] peak={peak:.4f} rms={rms:.4f} ambient={self.ambient:.5f}", flush=True)
+
+    MIC_SILENT_AFTER = 180        # seconds of complete silence before saying the mic seems off
+
+    def _mic_watch(self, x):
+        import numpy as np
+        now = time.time()
+        if float(np.max(np.abs(x))) > 0.0004:      # any real sound at all (a working mic in a quiet room still hears some)
+            self._heard_t = now
+            if self.mic_dead:
+                self.mic_dead = False
+                print("🎤 Mic is hearing sound again.", flush=True)
+                self._tell_mic(True)
+        elif not self.mic_dead and now - self._heard_t > self.MIC_SILENT_AFTER:
+            self.mic_dead = True
+            print("🎤 Mic has heard nothing at all for a few minutes: probably muted (mic key / switch).", flush=True)
+            self._tell_mic(False)
+
+    def _tell_mic(self, ok):
+        if self.on_mic:
+            threading.Thread(target=self.on_mic, args=(ok,), daemon=True).start()
+
+    def _levels(self, x):
+        """Follow the room's background and speech loudness (feed() does this when the wake word is listening)."""
+        import numpy as np
+        rms = float(np.sqrt(np.mean(x * x))) + 1e-9
+        self.level = max(rms, self.level * 0.9995)
+        if rms < self.ambient:
+            self.ambient = 0.9 * self.ambient + 0.1 * rms
+        else:
+            self.ambient = min(rms, self.ambient * 1.0007)
 
     # ---------- voice lock: whose voice is this? ----------
     def _pcm(self, x):

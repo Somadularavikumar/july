@@ -200,9 +200,23 @@ def _listener():
 @app.get("/api/voice/status")
 def voice_status():
     from .. import voiceprint
+    from .. import island
+    li = _listener()
     return jsonify({"active": voiceprint.active(), "enrolled": voiceprint.enrolled(), "available": voiceprint.available(),
-                    "listening": _listener() is not None and _listener().model is not None,
+                    "listening": li is not None and li.model is not None,
+                    # July's own listener hears you and hands the dashboard your words (no online browser speech needed)
+                    "ears": island.current is not None and li is not None and li.model is not None and li.is_alive(),
                     "sentences": voiceprint.SENTENCES})
+
+
+@app.post("/api/voice/listen")
+def voice_listen():
+    """Dashboard asks July's listener for the next thing said (follow-up after an answer, or the mic button)."""
+    from .. import island
+    d = request.get_json(silent=True) or {}
+    c = island.current
+    ok = bool(c and c.dash_listen(follow=bool(d.get("follow", True)), wait=float(d.get("wait", 4.5))))
+    return jsonify({"ok": ok})
 
 
 @app.post("/api/voice/enroll")
@@ -247,8 +261,12 @@ def voice_check():
         return jsonify({"ok": True, "active": False, "why": "no listener"})
     d = request.get_json(silent=True) or {}
     since = float(d.get("since", 0)) / 1000.0 or time.time() - 6
-    ok, score = voiceprint.judge(li.voice_since(since - 0.4))
-    return jsonify({"ok": ok is True, "active": True, "score": round(score, 2), "unsure": ok is None})
+    voice = li.voice_since(since - 0.4)
+    if voice is None:                                  # no speech measured at all: ask them to repeat
+        print("[voice lock] dashboard: couldn't measure the voice (no clear speech captured)", flush=True)
+        return jsonify({"ok": False, "active": True, "score": 0, "unsure": True})
+    ok, score = voiceprint.judge(voice)                # None = too short to judge -> allowed
+    return jsonify({"ok": ok is not False, "active": True, "score": round(score, 2), "unsure": False})
 
 
 @app.post("/api/voice/speaking")
@@ -354,6 +372,41 @@ def todo_done(tid):
     return jsonify({"result": core.complete_todo(tid)})
 
 
+def _grant_media(profile, url):
+    """Keep camera + microphone allowed for July's own page in July's own Edge profile (never your normal Edge),
+    so a click on "Block" once can't leave her blind or deaf. Only touched while that window is closed."""
+    import json
+    from urllib.parse import urlsplit
+    prefs = profile / "Default" / "Preferences"
+    try:
+        u = urlsplit(url)
+        origins = {f"{u.scheme}://{u.netloc},*"}
+        d = json.loads(prefs.read_text(encoding="utf-8")) if prefs.exists() else {}
+        ex = d.setdefault("profile", {}).setdefault("content_settings", {}).setdefault("exceptions", {})
+        changed = False
+        for kind in ("media_stream_camera", "media_stream_mic"):
+            for o in origins:
+                if ex.setdefault(kind, {}).get(o, {}).get("setting") != 1:
+                    ex[kind][o] = {"setting": 1}
+                    changed = True
+        if changed:
+            prefs.parent.mkdir(parents=True, exist_ok=True)
+            prefs.write_text(json.dumps(d), encoding="utf-8")
+    except Exception as e:
+        print("couldn't pre-allow July's camera/mic:", e, flush=True)
+
+
+@app.post("/api/settings/camera")
+def open_camera_settings():
+    """The dashboard's "open camera settings" button: Windows' camera privacy page (you decide there)."""
+    import os
+    try:
+        os.startfile("ms-settings:privacy-webcam")
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)[:120]})
+    return jsonify({"ok": True})
+
+
 def _open_browser(url):
     """Open July in its own Edge app window. It uses a separate profile so that:
     - July may talk as soon as it starts (browsers normally block speech until you click), and
@@ -367,6 +420,7 @@ def _open_browser(url):
         os.path.expandvars(r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe")) if os.path.exists(p)), None)
     if not edge:
         return webbrowser.open(url)
+    _grant_media(Config.DATA_DIR / "edge-profile", url)
     subprocess.Popen([edge, f"--app={url}", f"--user-data-dir={Config.DATA_DIR / 'edge-profile'}",
                       "--autoplay-policy=no-user-gesture-required", "--start-fullscreen",
                       "--no-first-run", "--no-default-browser-check"])

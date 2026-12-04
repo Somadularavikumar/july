@@ -1005,6 +1005,7 @@ class Companion:
         if claps <= 0:
             self.listener.clap = lambda t: None
         self.listener.on_level = self.island.set_level
+        self.listener.on_mic = self.on_mic
         if Config.VOICE_TO_OPEN:
             self.listener.on_hint = self.on_hint
             self.listener.on_unhint = self.on_unhint
@@ -1053,9 +1054,11 @@ class Companion:
             if is_open != self.dash:
                 self.dash = is_open
                 self.island.set_dashboard(is_open)
-                if is_open:
+                if is_open and not self.busy:
                     self.listener.cancel_capture()
-            self.listener.paused = is_open           # the dashboard listens for itself while it's open
+            # July's own listener keeps working while the dashboard is open and hands it what you said
+            # (the browser's online speech service is unreliable, e.g. blocked on some networks)
+            self.listener.paused = False
             time.sleep(1)
 
     # ---------- talking ----------
@@ -1071,7 +1074,9 @@ class Companion:
             self.listener.mute = False
 
     def on_wake(self, after=None):
-        if self.busy or self.dash:
+        if self.dash:
+            return self.dash_wake(after)
+        if self.busy:
             return
         self.busy = True
         self.peek_t = 0
@@ -1082,6 +1087,74 @@ class Companion:
             threading.Thread(target=self.process, args=(after,), daemon=True).start()
         else:
             self.listener.start_capture(lambda a: self.process(a, offline=self.listener.heard_text))
+
+    def on_mic(self, ok):
+        """The microphone went completely silent (muted with a key/switch) or came back."""
+        msg = "🎤 I can hear you again." if ok else "🎤 I can't hear anything. Is your mic muted? (check the mic key light, often F8)"
+        self.island.add_drip(msg, BLUE if ok else AMBER)
+        self._tell_dash("mic", ok=ok, text=msg)
+
+    # ---------- dashboard open: same ears, the dashboard answers ----------
+    def _tell_dash(self, kind, **kw):
+        from .interfaces import web
+        web.request_action(dict(t=kind, **kw))
+
+    def dash_wake(self, after=None):
+        if self.busy:
+            return
+        self.busy = True
+        self.wake_t = time.time()
+        self.listener.heard_voice = None
+        self._tell_dash("listening")
+        if after is not None and self.listener.voiced(after) > .35:
+            threading.Thread(target=self.dash_process, args=(after,), daemon=True).start()
+        else:
+            self.listener.start_capture(lambda a: self.dash_process(a, offline=self.listener.heard_text))
+
+    def dash_listen(self, follow=True, wait=4.5):
+        """The dashboard asks for the next thing said (follow-up after an answer, or the mic button)."""
+        if self.busy or not self.dash:
+            return False
+        self.busy = True
+        self.wake_t = time.time()
+        self.listener.heard_voice = None
+        self._tell_dash("listening", follow=follow)
+        self.listener.start_capture(lambda a: self.dash_process(a, follow=follow, offline=self.listener.heard_text), wait=wait)
+        return True
+
+    def dash_process(self, audio, follow=False, offline=None):
+        try:
+            if audio is None:
+                self._tell_dash("idle")
+                return
+            self._tell_dash("thinking")
+            owner = {}
+            def _check():
+                try:
+                    owner["ok"] = self._owner(follow)
+                except Exception as e:
+                    print("[voice lock] check failed:", e, flush=True)
+            check = threading.Thread(target=_check, daemon=True)
+            check.start()
+            text = self.stt(audio, offline)
+            check.join(3)
+            from . import voiceprint
+            if voiceprint.active() and owner.get("ok") is not True:
+                print(f"[voice lock] dashboard: ignoring command (check result: {owner.get('ok')})", flush=True)
+                self._tell_dash("locked")
+                return
+            text = re.sub(r"^(hey |ok |okay )?(july|julie)[,.!]?\s*", "", text.strip(), flags=re.I)
+            text = re.sub(r",?\s*(july|julie)([.!?]?)$", lambda m: m.group(2), text, flags=re.I)
+            if len(re.sub(r"[^a-z0-9]", "", text.lower())) < 2:
+                self._tell_dash("yes" if not follow else "idle")      # just "July": she says "Yes?" and listens
+                return
+            print(f"[dashboard] heard: {text}", flush=True)
+            self._tell_dash("heard", text=text, follow=follow)
+        except Exception as e:
+            print("dashboard voice:", e, flush=True)
+            self._tell_dash("idle")
+        finally:
+            self.busy = False
 
     def process(self, audio, follow=False, offline=None):
         try:
@@ -1156,8 +1229,9 @@ class Companion:
         voice = li._mix([(v, secs * 100) for v, secs in parts]) if parts else None
         if voice is None:
             print("[voice lock] couldn't measure the voice (no clear speech captured)", flush=True)
+            return False
         ok, _ = voiceprint.judge(voice)
-        return ok is True                            # can't tell -> treat as not you (it asks you to repeat)
+        return ok is not False                       # too short to judge -> allowed; someone else -> ignored
 
     def learn_voice(self):
         from . import voiceprint
