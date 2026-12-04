@@ -57,6 +57,7 @@ class Config:
     WEB_PORT = int(_get("WEB_PORT", "8765"))
     WEB_TOKEN = _get("WEB_TOKEN")  # required if WEB_HOST isn't localhost
     WEB_OPEN_BROWSER = _get("WEB_OPEN_BROWSER", "true").lower() == "true"
+    ISLAND = _get("ISLAND", "1") == "1"   # desktop Island; the dashboard only opens when you say "open dashboard"
 
     # Storage
     DATA_DIR = Path(_get("JULY_DATA_DIR", str(ROOT / "data")))

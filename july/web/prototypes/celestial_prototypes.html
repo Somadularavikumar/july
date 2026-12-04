@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>July · Celestial Avatar Prototypes</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+html,body{margin:0;height:100%;background:#04020a;color:#cfe9ff;font-family:"Segoe UI",sans-serif;overflow:hidden}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+#ui{position:fixed;left:0;right:0;top:0;display:flex;gap:8px;padding:14px 18px;align-items:center;flex-wrap:wrap;z-index:2;background:linear-gradient(#04020acc,transparent)}
+button{background:#0b1426cc;color:#bfe6ff;border:1px solid #1f3b66;padding:7px 12px;border-radius:6px;font:600 12px "Segoe UI",sans-serif;letter-spacing:.08em;cursor:pointer}
+button:hover{border-color:#38d6ff}
+button.on{background:#123a5a;border-color:#38d6ff;color:#fff;box-shadow:0 0 14px #38d6ff55}
+.sep{width:1px;height:26px;background:#1f3b66;margin:0 6px}
+#info{position:fixed;left:24px;bottom:24px;max-width:440px;z-index:2;pointer-events:none}
+#info h2{margin:0 0 6px;font:700 22px "Segoe UI";letter-spacing:.14em;color:#fff}
+#info p{margin:0;font-size:15px;line-height:1.5;color:#9cc3e6}
+#state{position:fixed;right:24px;bottom:24px;font:600 13px Consolas,monospace;letter-spacing:.25em;color:#7fdcff;z-index:2}
+</style></head><body>
+<canvas id="cv"></canvas>
+<div id="ui">
+  <button data-p="0">A · CELESTIAL</button>
+  <button data-p="1">B · AURORA</button>
+  <button data-p="2">C · SOLAR FLARE</button>
+  <button data-p="3">D · COSMIC</button>
+  <span class="sep"></span>
+  <button data-s="0">IDLE</button><button data-s="1">LISTENING</button><button data-s="2">THINKING</button><button data-s="3">SPEAKING</button>
+  <span class="sep"></span>
+  <button id="demo">▶ DEMO LOOP</button>
+</div>
+<div id="info"><h2></h2><p></p></div>
+<div id="state"></div>
+<script>
+/* Neon "energy being" avatar: glowing line-art figure + flowing light hair + bloom. Canvas 2D, no assets. */
+const cv = document.getElementById("cv"), ctx = cv.getContext("2d");
+const fig = document.createElement("canvas"), fc = fig.getContext("2d");          // figure layer (gets bloomed)
+const b1 = document.createElement("canvas"), b1c = b1.getContext("2d");           // bloom 1/4
+const b2 = document.createElement("canvas"), b2c = b2.getContext("2d");           // bloom 1/8
+const neb = document.createElement("canvas");                                     // nebula background
+const cosmos = document.createElement("canvas");                                  // star-filled silhouette (D)
+const TAU = Math.PI * 2, R = (a, b) => a + Math.random() * (b - a), clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const rgba = (q, a) => `rgba(${q[0]|0},${q[1]|0},${q[2]|0},${a})`, mix = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
+let W, H, DPR;
+
+const THEMES = [
+  { name: "A · CELESTIAL", glow: [70,190,255], core: [225,245,255], hair: [[110,225,255],[60,130,255],[175,115,255]], neb: [[100,40,180],[30,60,180],[160,50,170]], g: 1, rings: true, heart: "galaxy",
+    desc: "The reel's look. A goddess drawn in blue light: hair of flowing light, a galaxy held in her hands, orbit rings and a violet nebula behind her." },
+  { name: "B · AURORA", glow: [60,255,200], core: [220,255,245], hair: [[90,255,200],[60,200,255],[255,120,225]], neb: [[10,100,100],[20,70,130],[100,30,130]], g: -.55, rings: false, heart: "galaxy",
+    desc: "Northern-lights colours. Her hair floats upward like she's underwater, rippling in teal, cyan and pink. Softer and calmer." },
+  { name: "C · SOLAR FLARE", glow: [255,160,60], core: [255,240,210], hair: [[255,205,95],[255,115,45],[255,60,95]], neb: [[130,35,20],[150,65,10],[100,20,70]], g: -1, rings: true, heart: "sun",
+    desc: "Made of fire. Her hair rises like flames and she holds a small sun. Warm gold and orange; burns brighter as she speaks." },
+  { name: "D · COSMIC", glow: [200,125,255], core: [245,228,255], hair: [[225,125,255],[255,105,205],[125,125,255]], neb: [[115,30,155],[40,40,150],[165,40,125]], g: 1, rings: true, heart: "galaxy", fill: true,
+    desc: "Her body is a window into space: filled with stars and nebula, outlined in violet light, with magenta hair. Drifting stars inside her move with her voice." }
+];
+const TINT = [null, [61,255,168], [170,110,255], [255,130,230]];
+const LABEL = ["STANDING BY", "LISTENING", "PROCESSING", "SPEAKING"];
+
+/* ---------- figure geometry (design space 1000x1000, left half mirrored) ---------- */
+const P = s => new Path2D(s);
+const HEAD = P("M500 170 C536 170 558 204 556 248 C554 292 528 324 500 334 C472 324 446 292 444 248 C442 204 464 170 500 170 Z");
+const LEFT = [   // [path, weight]  weight 1 = main contour, lower = detail lines
+  [P("M484 326 C483 345 482 360 479 378"), 1],                                                                           // neck
+  [P("M479 378 C458 390 425 394 404 410 C385 425 378 455 376 492 C374 530 376 565 388 596"), 1],                         // shoulder + upper arm
+  [P("M388 596 C412 608 440 600 466 584"), 1],                                                                           // forearm
+  [P("M412 470 C408 505 410 540 420 566 C436 566 452 558 464 548"), .75],                                                // inner arm
+  [P("M412 470 C418 540 428 600 430 645 C432 705 420 770 416 840 C414 890 420 945 426 1000"), 1],                        // waist + hip
+  [P("M488 394 C472 398 452 400 432 410"), .5],                                                                          // collarbone
+  [P("M454 262 C462 290 478 316 497 330"), .45],                                                                         // cheek
+  [P("M458 236 C470 230 484 232 494 242"), .5],                                                                          // brow
+  [P("M462 544 C470 535 480 531 488 535 M466 553 C475 547 484 547 490 551 M466 576 C476 581 485 581 492 576 M462 584 C474 591 486 591 494 584"), .7] // fingers
+];
+const CENTER = [[P("M500 262 L500 292"), .4], [P("M490 308 C496 312 504 312 510 308"), .45], [P("M500 400 L500 505"), .25], [P("M500 615 L500 720"), .2]];
+const SIL = P("M500 330 L484 328 C483 345 482 360 479 378 C458 390 425 394 404 410 C385 425 378 455 376 492 C374 530 376 565 388 596 C412 608 440 600 452 594 C436 610 430 630 430 645 C432 705 420 770 416 840 C414 890 420 945 426 1000 L500 1000 Z");
+
+const hair = Array.from({length: 230}, (_, i) => ({ side: i % 2 ? 1 : -1, u: Math.random(), r: Math.random(), ph: R(0, TAU), w: Math.random() < .14 ? 1.6 : R(.45, 1), c: Math.random(), sp: R(.6, 1.3) }));
+const gown = Array.from({length: 30}, (_, i) => ({ x: 432 + (i / 29) * 136, ph: R(0, TAU), w: R(.5, 1.1) }));
+const GAL = Array.from({length: 650}, (_, i) => ({ r: Math.pow(Math.random(), .7), a0: (i % 2) * Math.PI + R(-.35, .35), tw: R(0, TAU) }));
+const motes = Array.from({length: 90}, () => ({ x: R(150, 850), y: R(80, 1000), v: R(.15, .6), ph: R(0, TAU) }));
+
+const S = { theme: 0, state: 0, lvl: 0, tgt: 0, t: 0, glow: [70,190,255], waves: [], spin: 0, flow: 0 };
+
+function size(){
+  DPR = Math.min(2, devicePixelRatio || 1); W = innerWidth; H = innerHeight;
+  for (const c of [cv, fig]){ c.width = W * DPR; c.height = H * DPR; }
+  b1.width = W * DPR / 4; b1.height = H * DPR / 4; b2.width = W * DPR / 8; b2.height = H * DPR / 8;
+  buildNebula(); buildCosmos();
+}
+function box(){ const s = Math.min(H / 1000 * 1.14, W / 1000); return { s, ox: W / 2 - 500 * s, oy: H / 2 - (THEMES[S.theme].g < 0 ? 520 : 575) * s }; }
+
+function buildNebula(){
+  const th = THEMES[S.theme], w = Math.ceil(W / 2), h = Math.ceil(H / 2); neb.width = w; neb.height = h; const g = neb.getContext("2d");
+  g.fillStyle = "#04020a"; g.fillRect(0, 0, w, h); g.globalCompositeOperation = "lighter";
+  for (let k = 0; k < 8; k++){ let x = w * R(.1, .9), y = h * R(.1, .9); const col = th.neb[k % 3];
+    for (let i = 0; i < 50; i++){ x += R(-1, 1) * w * .045; y += R(-1, 1) * h * .045; const r = R(.04, .17) * Math.max(w, h);
+      const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, rgba(col, R(.025, .065))); gr.addColorStop(1, rgba(col, 0)); g.fillStyle = gr; g.fillRect(x - r, y - r, 2 * r, 2 * r); } }
+  g.filter = "blur(1.5px)";
+  for (let i = 0; i < 46; i++){ const col = th.neb[i % 3], x = R(0, w), y = R(0, h), L = R(.15, .45) * w;
+    g.strokeStyle = rgba(mix(col, [255,255,255], .3), R(.04, .1)); g.lineWidth = R(.5, 1.6); g.beginPath(); g.moveTo(x, y);
+    g.bezierCurveTo(x + R(-1, 1) * L, y + R(-1, 1) * L * .5, x + R(-1, 1) * L, y + R(-1, 1) * L * .5, x + R(-1, 1) * L, y + R(-1, 1) * L * .4); g.stroke(); }
+  g.filter = "none";
+  const tmp = document.createElement("canvas"); tmp.width = w; tmp.height = h; tmp.getContext("2d").drawImage(neb, 0, 0);   // smooth out gradient dithering
+  g.globalCompositeOperation = "source-over"; g.clearRect(0, 0, w, h); g.filter = "blur(2px)"; g.drawImage(tmp, 0, 0); g.filter = "none";
+  for (let i = 0; i < 520; i++){ g.fillStyle = `rgba(220,230,255,${R(.15, .8)})`; const z = Math.random() < .05 ? 1.4 : .7; g.fillRect(R(0, w), R(0, h), z, z); }
+}
+function buildCosmos(){
+  const th = THEMES[S.theme]; if (!th.fill) return;
+  cosmos.width = W; cosmos.height = H; const g = cosmos.getContext("2d"), { s, ox, oy } = box();
+  g.setTransform(s, 0, 0, s, ox, oy); g.fillStyle = "#fff"; g.fill(HEAD); g.fill(SIL); g.setTransform(-s, 0, 0, s, ox + 1000 * s, oy); g.fill(SIL);
+  g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = "source-in"; g.fillStyle = "#08041a"; g.fillRect(0, 0, W, H);
+  g.globalCompositeOperation = "source-atop";
+  for (let i = 0; i < 260; i++){ const x = ox + R(330, 670) * s, y = oy + R(170, 1000) * s, r = R(20, 110) * s, col = th.neb[i % 3];
+    const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, rgba(mix(col, [255,255,255], .15), R(.05, .14))); gr.addColorStop(1, rgba(col, 0)); g.fillStyle = gr; g.fillRect(x - r, y - r, 2 * r, 2 * r); }
+  for (let i = 0; i < 1400; i++){ g.fillStyle = `rgba(235,235,255,${R(.2, 1)})`; const z = Math.random() < .04 ? 2 : R(.6, 1.2); g.fillRect(ox + R(330, 670) * s, oy + R(160, 1000) * s, z, z); }
+}
+addEventListener("resize", size);
+
+/* ---------- drawing ---------- */
+function strokeLines(c, s, col, core, lvl, t){
+  const all = (fn) => { for (const [p, w] of LEFT) fn(p, w); c.save(); c.translate(1000, 0); c.scale(-1, 1); for (const [p, w] of LEFT) fn(p, w); c.restore(); for (const [p, w] of CENTER) fn(p, w); fn(HEAD, 1); };
+  all((p, w) => { c.strokeStyle = rgba(col, .35 * w); c.lineWidth = 7 / s * w; c.stroke(p); });                      // soft glow
+  all((p, w) => { c.strokeStyle = rgba(mix(col, core, .6), (.75 + lvl * .25) * w); c.lineWidth = (1.3 + w) / s; c.stroke(p); });   // bright core
+  // energy sparks running along the contours
+  c.setLineDash([14 / s, 300 / s]); c.lineDashOffset = -S.flow / s;
+  all((p, w) => { if (w < .7) return; c.strokeStyle = rgba(core, .95); c.lineWidth = 2.4 / s; c.stroke(p); });
+  c.setLineDash([]);
+}
+function drawHair(c, s, th, col, t, energy){
+  for (const h of hair){
+    const phi = h.side * (.12 + h.u * 1.32), sx = Math.sin(phi), cy = -Math.cos(phi);
+    const x0 = 500 + sx * 56, y0 = 250 + cy * 80, sw = t * h.sp * (1 + energy) + h.ph;
+    const x1 = x0 + sx * (60 + h.r * 90) + Math.sin(sw) * 8, y1 = y0 + cy * (60 + h.r * 90) - 20 * h.r;
+    const fallY = 430 + h.r * 400, floatY = 215 - h.r * 105, ey = th.g > 0 ? fallY : floatY + (fallY - floatY) * (1 + th.g) * .5;
+    const x3 = 500 + h.side * (120 + h.r * (th.g < 0 ? 330 : 250)) + Math.sin(sw * .8 + 1) * 40 * (1 + energy), y3 = ey + Math.cos(sw * .6) * 25;
+    const x2 = x1 + h.side * (70 + h.r * 120) + Math.sin(sw * 1.1 + 2) * 22, y2 = (y1 + y3) / 2 + (th.g > 0 ? -60 : 40) + Math.sin(sw) * 18;
+    const hc = h.c < .5 ? mix(th.hair[0], th.hair[1], h.c * 2) : mix(th.hair[1], th.hair[2], (h.c - .5) * 2);
+    c.strokeStyle = rgba(mix(hc, col, .25), .5 + energy * .2); c.lineWidth = h.w / s;
+    c.beginPath(); c.moveTo(x0, y0); c.bezierCurveTo(x1, y1, x2, y2, x3, y3); c.stroke();
+  }
+}
+const inner = Array.from({length: 18}, (_, i) => ({ k: (i / 17 - .5) * 2, ph: R(0, TAU), w: R(.4, .9) }));
+function drawInner(c, s, col, core, t, energy){
+  c.setLineDash([30 / s, 90 / s]); c.lineDashOffset = S.flow * .8 / s;
+  for (const v of inner){ const sw = Math.sin(t * .8 + v.ph) * 6, x0 = 500 + v.k * 18, xm = 500 + v.k * 55 + sw, xb = 500 + v.k * 70 - sw;
+    c.strokeStyle = rgba(mix(col, core, .3), .22 + energy * .15); c.lineWidth = v.w / s; c.beginPath(); c.moveTo(x0, 380); c.bezierCurveTo(xm, 470, xb, 700, 500 + v.k * 60, 900); c.stroke(); }
+  c.setLineDash([]);
+}
+const locks = Array.from({length: 26}, (_, i) => ({ side: i % 2 ? 1 : -1, r: Math.random(), ph: R(0, TAU), w: R(.6, 1.5) }));
+function drawLocks(c, s, th, col, t, energy){
+  for (const l of locks){ const sw = Math.sin(t * .9 * (1 + energy) + l.ph);
+    const x0 = 500 + l.side * (8 + l.r * 34), y0 = 174 + l.r * 6, x3 = 500 + l.side * (92 + l.r * 70) + sw * 14, y3 = 400 + l.r * 170;
+    const hc = mix(th.hair[0], th.core, .35);
+    c.strokeStyle = rgba(hc, .55 + energy * .2); c.lineWidth = l.w / s; c.beginPath(); c.moveTo(x0, y0);
+    c.bezierCurveTo(500 + l.side * (70 + l.r * 15), 190, 500 + l.side * (78 + l.r * 25) + sw * 6, 300, x3, y3); c.stroke(); }
+}
+function drawGown(c, s, col, t){
+  for (const g of gown){ const k = (g.x - 500) / 68, sw = Math.sin(t * .7 + g.ph);
+    c.strokeStyle = rgba(col, .4); c.lineWidth = g.w / s; c.beginPath(); c.moveTo(g.x, 650);
+    c.bezierCurveTo(g.x + k * 20, 760, 500 + k * 150 + sw * 20, 880, 500 + k * 230 + sw * 40, 1000); c.stroke(); }
+}
+function drawHeart(c, s, th, col, core, lvl, t){
+  const cx = 500, cy = 560;
+  if (th.heart === "sun"){
+    c.save(); c.translate(cx, cy); c.rotate(S.spin * .4);
+    for (let i = 0; i < 18; i++){ const a = i / 18 * TAU, L = 50 + 18 * Math.sin(t * 3 + i * 1.7) + lvl * 40; c.strokeStyle = rgba([255,210,130], .55); c.lineWidth = 1.6 / s;
+      c.beginPath(); c.moveTo(Math.cos(a) * 26, Math.sin(a) * 26); c.lineTo(Math.cos(a) * L, Math.sin(a) * L); c.stroke(); }
+    c.restore();
+    const g = c.createRadialGradient(cx, cy, 0, cx, cy, 46 * (1 + lvl * .5)); g.addColorStop(0, "rgba(255,255,240,1)"); g.addColorStop(.35, "rgba(255,190,90,.9)"); g.addColorStop(1, "rgba(255,90,30,0)");
+    c.fillStyle = g; c.beginPath(); c.arc(cx, cy, 46 * (1 + lvl * .5), 0, TAU); c.fill(); return;
+  }
+  const R0 = 52 * (1 + lvl * .35);
+  for (const p of GAL){ const r = p.r * R0, a = p.a0 + r * .085 + S.spin * 2;
+    const cc = mix(core, [255,120,230], p.r); c.fillStyle = rgba(cc, (.85 - p.r * .45) * (.6 + .4 * Math.sin(p.tw + t * 3)));
+    const z = (p.r < .2 ? 2 : 1.4) / s; c.fillRect(cx + Math.cos(a) * r, cy + Math.sin(a) * r * .42, z, z); }
+  const g = c.createRadialGradient(cx, cy, 0, cx, cy, 30 * (1 + lvl)); g.addColorStop(0, "rgba(255,255,255,1)"); g.addColorStop(.4, rgba([255,190,240], .6)); g.addColorStop(1, "rgba(255,80,220,0)");
+  c.fillStyle = g; c.beginPath(); c.arc(cx, cy, 30 * (1 + lvl), 0, TAU); c.fill();
+}
+function drawEyes(c, s, col, core, flare){
+  for (const [x, rot] of [[476, .25], [524, -.25]]){
+    const g = c.createRadialGradient(x, 256, 0, x, 256, 26 * (1 + flare)); g.addColorStop(0, rgba(core, .9)); g.addColorStop(.3, rgba(col, .5 * (.4 + flare))); g.addColorStop(1, rgba(col, 0));
+    c.fillStyle = g; c.beginPath(); c.arc(x, 256, 26 * (1 + flare), 0, TAU); c.fill();
+    c.fillStyle = rgba([255,255,255], .95); c.beginPath(); c.ellipse(x, 256, 14, 3.6 * (1 + flare * .6), rot, 0, TAU); c.fill(); }
+}
+function rings(c, s, col, core, t, front){
+  [[340, 72, -.18, .22], [265, 48, .24, -.35]].forEach(([rx, ry, rot, sp], i) => {
+    c.strokeStyle = rgba(mix(col, core, .3), front ? .7 : .3); c.lineWidth = 1.3 / s;
+    c.beginPath(); c.ellipse(500, 545, rx, ry, rot, front ? 0 : Math.PI, front ? Math.PI : TAU); c.stroke();
+    const a = t * sp * (S.state === 2 ? 4 : 1) + i * 2.4; if ((Math.sin(a) > 0) !== front) return;
+    const px = Math.cos(a) * rx, py = Math.sin(a) * ry, x = 500 + px * Math.cos(rot) - py * Math.sin(rot), y = 545 + px * Math.sin(rot) + py * Math.cos(rot);
+    const g = c.createRadialGradient(x, y, 0, x, y, 14); g.addColorStop(0, "#fff"); g.addColorStop(1, rgba(col, 0)); c.fillStyle = g; c.beginPath(); c.arc(x, y, 14, 0, TAU); c.fill();
+  });
+}
+
+function frame(){
+  const t = S.t, th = THEMES[S.theme], st = S.state, lvl = S.lvl, { s, ox, oy } = box();
+  const tint = TINT[st], col = tint ? mix(th.glow, tint, .3) : th.glow; S.glow = mix(S.glow, col, .05);
+  const gc = S.glow, core = th.core, energy = st === 2 ? 1 : st === 3 ? .4 + lvl : st === 1 ? .3 : 0;
+  S.spin += .004 + (st === 2 ? .02 : 0) + lvl * .01; S.flow += 60 * .016 * (st === 2 ? 6 : st === 3 ? 2.5 : 1);
+
+  // background
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0); ctx.globalCompositeOperation = "source-over";
+  const dx = Math.sin(t * .03) * W * .015, dy = Math.cos(t * .025) * H * .015; ctx.drawImage(neb, -W * .03 + dx, -H * .03 + dy, W * 1.06, H * 1.06);
+  ctx.globalCompositeOperation = "lighter";
+  let g = ctx.createRadialGradient(W / 2, oy + 520 * s, 0, W / 2, oy + 520 * s, 520 * s); g.addColorStop(0, rgba(gc, .16 + lvl * .14)); g.addColorStop(1, rgba(gc, 0)); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+
+  // figure layer
+  fc.setTransform(DPR, 0, 0, DPR, 0, 0); fc.globalCompositeOperation = "source-over"; fc.clearRect(0, 0, W, H);
+  if (th.fill){ fc.globalAlpha = .9 + lvl * .1; fc.drawImage(cosmos, 0, 0, W, H); fc.globalAlpha = 1; }
+  const breath = 1 + Math.sin(t * 1.2) * .006;
+  fc.setTransform(DPR * s * breath, 0, 0, DPR * s * breath, DPR * (ox + 500 * s * (1 - breath)), DPR * (oy + 560 * s * (1 - breath)));
+  fc.globalCompositeOperation = "lighter"; fc.lineCap = "round";
+  if (th.rings) rings(fc, s, gc, core, t, false);
+  if (!th.fill){ fc.fillStyle = rgba(gc, .09 + lvl * .06); fc.fill(HEAD); fc.fill(SIL); fc.save(); fc.translate(1000, 0); fc.scale(-1, 1); fc.fill(SIL); fc.restore(); }
+  drawHair(fc, s, th, gc, t, energy);
+  drawInner(fc, s, gc, th.core, t, energy);
+  drawLocks(fc, s, th, gc, t, energy);
+  drawGown(fc, s, gc, t);
+  strokeLines(fc, s, gc, core, lvl, t);
+  drawHeart(fc, s, th, gc, core, lvl, t);
+  drawEyes(fc, s, gc, core, st === 3 ? lvl : st === 2 ? .25 : st === 1 ? .2 : .05);
+  if (th.rings) rings(fc, s, gc, core, t, true);
+  for (const m of motes){ m.y -= m.v * (1 + energy * 2); if (m.y < 60) m.y = 1000; fc.fillStyle = rgba(mix(gc, core, .5), .5 + .4 * Math.sin(t * 2 + m.ph)); fc.fillRect(m.x + Math.sin(t + m.ph) * 10, m.y, 2.2 / s, 2.2 / s); }
+  if (st === 3 && Math.random() < .07) S.waves.push({r: .15, a: .8}); if (st === 1 && Math.random() < .035) S.waves.push({r: .05, a: .7});
+  S.waves = S.waves.filter(w => (w.r += .012, w.a -= .01) > 0);
+  for (const w of S.waves){ fc.strokeStyle = rgba(mix(gc, core, .4), w.a); fc.lineWidth = 1.6 / s; fc.beginPath(); fc.ellipse(500, st === 1 ? 250 : 560, w.r * 420, w.r * (st === 1 ? 300 : 120), 0, 0, TAU); fc.stroke(); }
+  // fade the bottom
+  fc.setTransform(DPR, 0, 0, DPR, 0, 0); fc.globalCompositeOperation = "destination-out";
+  g = fc.createLinearGradient(0, oy + 800 * s, 0, oy + 1000 * s); g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, "rgba(0,0,0,1)"); fc.fillStyle = g; fc.fillRect(0, oy + 800 * s, W, H);
+  fc.globalCompositeOperation = "source-over";
+
+  // bloom
+  b1c.clearRect(0, 0, b1.width, b1.height); b1c.filter = "blur(3px)"; b1c.drawImage(fig, 0, 0, b1.width, b1.height); b1c.filter = "none";
+  b2c.clearRect(0, 0, b2.width, b2.height); b2c.filter = "blur(5px)"; b2c.drawImage(b1, 0, 0, b2.width, b2.height); b2c.filter = "none";
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = "lighter";
+  ctx.globalAlpha = .9 + lvl * .6; ctx.drawImage(b2, 0, 0, cv.width, cv.height); ctx.globalAlpha = .8; ctx.drawImage(b1, 0, 0, cv.width, cv.height);
+  ctx.globalAlpha = 1; ctx.drawImage(fig, 0, 0);
+  ctx.globalCompositeOperation = "source-over";
+}
+
+/* ---------- gallery ---------- */
+let demo = false, demoT = 0;
+function pick(i){ S.theme = i; S.glow = THEMES[i].glow.slice(); buildNebula(); buildCosmos();
+  document.querySelectorAll("[data-p]").forEach(b => b.classList.toggle("on", +b.dataset.p === i));
+  document.querySelector("#info h2").textContent = THEMES[i].name; document.querySelector("#info p").textContent = THEMES[i].desc; }
+function setState(s){ if (s !== S.state) S.waves.push({r: .1, a: 1}); S.state = s; document.getElementById("state").textContent = LABEL[s];
+  document.querySelectorAll("[data-s]").forEach(b => b.classList.toggle("on", +b.dataset.s === s)); }
+document.querySelectorAll("[data-p]").forEach(b => b.onclick = () => pick(+b.dataset.p));
+document.querySelectorAll("[data-s]").forEach(b => b.onclick = () => { demo = false; document.getElementById("demo").classList.remove("on"); setState(+b.dataset.s); });
+document.getElementById("demo").onclick = e => { demo = !demo; demoT = 0; e.target.classList.toggle("on", demo); };
+addEventListener("keydown", e => { if (e.key >= "1" && e.key <= "4") pick(+e.key - 1); });
+const SEQ = [[0, 4], [1, 2.5], [2, 3], [3, 4.5]];
+let last = performance.now();
+function loop(now){
+  const dt = Math.min(.05, (now - last) / 1000); last = now; S.t += dt; const t = S.t;
+  if (demo){ demoT += dt; const total = SEQ.reduce((a, s) => a + s[1], 0); let x = demoT % total, acc = 0; for (const [s, d] of SEQ){ if (x < acc + d){ if (S.state !== s) setState(s); break; } acc += d; } }
+  const st = S.state;
+  S.tgt = st === 3 ? .3 + Math.abs(Math.sin(t * 9)) * .5 * Math.random() : st === 1 ? .15 + .2 * Math.abs(Math.sin(t * 4)) : st === 2 ? .25 + Math.sin(t * 3) * .08 : .04;
+  S.lvl += (S.tgt - S.lvl) * .15;
+  frame(); requestAnimationFrame(loop);
+}
+size(); pick(+(location.hash.slice(1) || 0)); setState(0); requestAnimationFrame(loop);
+</script>
+</body></html>

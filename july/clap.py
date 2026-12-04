@@ -10,6 +10,7 @@ Audio is analysed in memory and thrown away immediately; nothing is recorded.
       VOICE_TO_OPEN = 1 say "July" to open (default) / 0 off
       CLAP_DEBUG = 1 writes sound levels to data/july.log (for tuning)
 """
+import collections
 import json
 import os
 import threading
@@ -37,6 +38,13 @@ class ClapListener(threading.Thread):
         self.rec = None
         self._dbg_t = 0
         self.recent = [0.0, 0.0, 0.0]   # RMS of the last 3 blocks (60 ms)
+        # for the desktop Island: hear the command that comes after "July"
+        self.ring = collections.deque(maxlen=int(8 * RATE / BLOCK))   # last 8 s of raw audio (memory only)
+        self.fed = 0                  # samples given to the wake-word recogniser so far
+        self.model = None             # Vosk model (also used as an offline fallback for transcribing)
+        self.capture = None           # set while recording a spoken command
+        self.mute = False             # True while July herself is talking
+        self.on_level = None          # callback(0..1) with the mic level while recording
 
     # ---------- main loop ----------
     def run(self):
@@ -53,8 +61,12 @@ class ClapListener(threading.Thread):
                     print("Listening for claps" + (' and "July"' if self.rec else "") + " (window closed).", flush=True)
                     while True:
                         block, _ = stream.read(BLOCK)
-                        if not self.paused:
-                            self.feed(np.asarray(block[:, 0]), time.time())
+                        x = np.asarray(block[:, 0])
+                        if self.capture is not None:
+                            self._record(x)
+                        elif not self.paused and not self.mute:
+                            self.ring.append(x.copy())
+                            self.feed(x, time.time())
             except Exception as e:     # mic unplugged / busy: try again in a bit
                 print("wake listener:", e, flush=True)
                 time.sleep(10)
@@ -66,7 +78,8 @@ class ClapListener(threading.Thread):
         try:
             from vosk import KaldiRecognizer, Model, SetLogLevel
             SetLogLevel(-1)
-            rec = KaldiRecognizer(Model(str(MODEL_DIR)), RATE, json.dumps(["july", "hey july", "julie", "[unk]"]))
+            self.model = Model(str(MODEL_DIR))
+            rec = KaldiRecognizer(self.model, RATE, json.dumps(["july", "hey july", "julie", "[unk]"]))
             rec.SetWords(True)
             return rec
         except Exception as e:
@@ -90,6 +103,7 @@ class ClapListener(threading.Thread):
         import numpy as np
         gain = min(200.0, max(1.0, 0.08 / max(self.level, 1e-5)))      # quiet laptop mics: boost to a usable level
         pcm = np.clip(x * gain * 32767, -32768, 32767).astype("<i2").tobytes()
+        self.fed += len(x)
         if self.rec.AcceptWaveform(pcm):
             res = json.loads(self.rec.Result())
             words = [w for w in res.get("result", []) if w.get("word") in ("july", "julie")]
@@ -97,7 +111,71 @@ class ClapListener(threading.Thread):
                 print(f"[voice] heard '{res.get('text')}' conf={[round(w.get('conf', 0), 2) for w in res.get('result', [])]}", flush=True)
             if words and max(w.get("conf", 0) for w in words) > 0.6 and now > self.cooldown:
                 self.cooldown = now + 4
-                self._fire(self.on_word, "voice")
+                after = self._after(words[-1].get("end", 0))
+                self._fire(lambda: self.on_word(after) if getattr(self.on_word, "wants_audio", False) else self.on_word(), "voice")
+
+    def _after(self, end_s):
+        """Audio from just after the word "July" until now (for "July, what's the weather" in one breath)."""
+        import numpy as np
+        n = int(self.fed - end_s * RATE)
+        if n <= RATE * 0.25 or not self.ring:
+            return None
+        audio = np.concatenate(list(self.ring))
+        return audio[-min(n, len(audio)):]
+
+    # ---------- recording a command (Island) ----------
+    def voiced(self, audio):
+        """Seconds of speech in a clip."""
+        import numpy as np
+        if audio is None or not len(audio):
+            return 0.0
+        blocks = audio[: len(audio) // BLOCK * BLOCK].reshape(-1, BLOCK)
+        rms = np.sqrt((blocks * blocks).mean(axis=1))
+        return float((rms > self._speech_thr()).sum() * BLOCK / RATE)
+
+    def _speech_thr(self):
+        return max(self.ambient * 3.5, self.level * 0.12, 0.0015)
+
+    def start_capture(self, cb, wait=6.0, longest=12.0):
+        """Record the next thing said; cb(audio or None) runs in a new thread when they stop talking."""
+        self.capture = {"cb": cb, "buf": [], "speech": 0.0, "silent": 0.0, "started": False, "wait": wait, "max": longest}
+
+    def cancel_capture(self):
+        self.capture = None
+
+    def _record(self, x):
+        import numpy as np
+        c = self.capture
+        if c is None:
+            return
+        c["buf"].append(x.copy())
+        rms = float(np.sqrt(np.mean(x * x)))
+        if self.on_level:
+            self.on_level(min(1.0, rms / max(self.level * 0.6, 1e-4)))
+        if rms > self._speech_thr():
+            c["speech"] += BLOCK / RATE
+            c["silent"] = 0.0
+            c["started"] = c["started"] or c["speech"] > 0.15
+        else:
+            c["silent"] += BLOCK / RATE
+        dur = len(c["buf"]) * BLOCK / RATE
+        if (c["started"] and c["silent"] > 0.9) or dur > c["max"] or (not c["started"] and dur > c["wait"]):
+            self.capture = None
+            audio = np.concatenate(c["buf"]) if c["started"] else None
+            if self.on_level:
+                self.on_level(0.0)
+            threading.Thread(target=c["cb"], args=(audio,), daemon=True, name="command").start()
+
+    def transcribe(self, audio):
+        """Offline speech-to-text with the small Vosk model (fallback when Gemini can't be reached)."""
+        import numpy as np
+        if self.model is None or audio is None:
+            return ""
+        from vosk import KaldiRecognizer
+        rec = KaldiRecognizer(self.model, RATE)
+        gain = 0.9 / max(float(np.max(np.abs(audio))), 1e-4)
+        rec.AcceptWaveform(np.clip(audio * gain * 32767, -32768, 32767).astype("<i2").tobytes())
+        return json.loads(rec.FinalResult()).get("text", "")
 
     # ---------- clap ----------
     def _listen_clap(self, x, peak, rms, now):

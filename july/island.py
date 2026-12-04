@@ -1,0 +1,985 @@
+"""July's desktop Island: a little black pill with eyes at the top of the screen (the "Twin Islands" design).
+
+- Say "July" (or clap) and it drops down, listens, answers out loud with Emma's voice, then tucks away.
+- Timers bud off as a baby Island on the right that counts down and squishes back in.
+- Music July plays becomes a baby on the left; click it and they swap: it grows into a player (⏮ ⏯ ⏭).
+- Reminders/notifications drip out of it as a bubble; click to slurp it back.
+- "Open dashboard" opens the full July HUD. The dashboard stays closed until you ask for it.
+
+Drawn with Pillow into a per-pixel-alpha (layered) Windows window, so the edges are smooth, clicks on empty
+space go straight through to your desktop, and it never steals focus. Windows only.
+"""
+import ctypes
+import io
+import math
+import queue
+import random
+import re
+import tempfile
+import threading
+import time
+import wave
+from ctypes import wintypes as wt
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
+
+from .config import Config
+
+current = None          # the running Companion (web.notify uses it)
+
+# ============================================================== Win32 plumbing
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+gdi32 = ctypes.WinDLL("gdi32")
+kernel32 = ctypes.WinDLL("kernel32")
+winmm = ctypes.WinDLL("winmm")
+LRESULT = ctypes.c_ssize_t
+WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
+
+
+class WNDCLASSEXW(ctypes.Structure):
+    _fields_ = [("cbSize", wt.UINT), ("style", wt.UINT), ("lpfnWndProc", WNDPROC), ("cbClsExtra", ctypes.c_int),
+                ("cbWndExtra", ctypes.c_int), ("hInstance", wt.HINSTANCE), ("hIcon", wt.HICON), ("hCursor", wt.HANDLE),
+                ("hbrBackground", wt.HBRUSH), ("lpszMenuName", wt.LPCWSTR), ("lpszClassName", wt.LPCWSTR), ("hIconSm", wt.HICON)]
+
+
+class BITMAPINFOHEADER(ctypes.Structure):
+    _fields_ = [("biSize", wt.DWORD), ("biWidth", wt.LONG), ("biHeight", wt.LONG), ("biPlanes", wt.WORD),
+                ("biBitCount", wt.WORD), ("biCompression", wt.DWORD), ("biSizeImage", wt.DWORD),
+                ("biXPelsPerMeter", wt.LONG), ("biYPelsPerMeter", wt.LONG), ("biClrUsed", wt.DWORD), ("biClrImportant", wt.DWORD)]
+
+
+class BLENDFUNCTION(ctypes.Structure):
+    _fields_ = [("BlendOp", ctypes.c_ubyte), ("BlendFlags", ctypes.c_ubyte), ("SourceConstantAlpha", ctypes.c_ubyte), ("AlphaFormat", ctypes.c_ubyte)]
+
+
+user32.DefWindowProcW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+user32.DefWindowProcW.restype = LRESULT
+user32.RegisterClassExW.argtypes = [ctypes.POINTER(WNDCLASSEXW)]
+user32.RegisterClassExW.restype = wt.ATOM
+user32.CreateWindowExW.argtypes = [wt.DWORD, wt.LPCWSTR, wt.LPCWSTR, wt.DWORD, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                   ctypes.c_int, wt.HWND, wt.HMENU, wt.HINSTANCE, wt.LPVOID]
+user32.CreateWindowExW.restype = wt.HWND
+user32.UpdateLayeredWindow.argtypes = [wt.HWND, wt.HDC, ctypes.POINTER(wt.POINT), ctypes.POINTER(wt.SIZE), wt.HDC,
+                                       ctypes.POINTER(wt.POINT), wt.COLORREF, ctypes.POINTER(BLENDFUNCTION), wt.DWORD]
+user32.PeekMessageW.argtypes = [ctypes.POINTER(wt.MSG), wt.HWND, wt.UINT, wt.UINT, wt.UINT]
+user32.LoadCursorW.argtypes = [wt.HINSTANCE, ctypes.c_void_p]
+user32.LoadCursorW.restype = wt.HANDLE
+user32.GetDC.argtypes = [wt.HWND]
+user32.GetDC.restype = wt.HDC
+user32.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.UINT]
+kernel32.GetModuleHandleW.restype = wt.HMODULE
+gdi32.CreateCompatibleDC.argtypes = [wt.HDC]
+gdi32.CreateCompatibleDC.restype = wt.HDC
+gdi32.CreateDIBSection.argtypes = [wt.HDC, ctypes.POINTER(BITMAPINFOHEADER), wt.UINT, ctypes.POINTER(ctypes.c_void_p), wt.HANDLE, wt.DWORD]
+gdi32.CreateDIBSection.restype = wt.HBITMAP
+gdi32.SelectObject.argtypes = [wt.HDC, wt.HGDIOBJ]
+gdi32.SelectObject.restype = wt.HGDIOBJ
+winmm.mciSendStringW.argtypes = [wt.LPCWSTR, wt.LPWSTR, wt.UINT, wt.HANDLE]
+
+
+def media_key(name):
+    vk = {"play": 0xB3, "next": 0xB0, "prev": 0xB1}[name]
+    user32.keybd_event(vk, 0, 0, 0)
+    user32.keybd_event(vk, 0, 2, 0)
+
+
+# ============================================================== look
+AMBER, GREEN, PINK, BLUE, GOLD, RED = (255, 173, 64), (61, 255, 168), (255, 95, 210), (90, 184, 255), (255, 211, 77), (255, 107, 107)
+LW, LH = 760, 330                       # window size in logical pixels; the Island hangs from the top centre
+CX = LW / 2
+FONTS = Path(r"C:\Windows\Fonts")
+
+
+def _font(names, size):
+    for n in names:
+        try:
+            return ImageFont.truetype(str(FONTS / n), size)
+        except OSError:
+            continue
+    return ImageFont.load_default()
+
+
+def ease(x):
+    return max(0.0, min(1.0, x))
+
+
+class Blob:
+    """A gooey shape with spring physics (position and size bounce into place)."""
+
+    def __init__(self, kind, x, y, w, h, k=170, d=16, color=AMBER):
+        self.kind, self.x, self.y, self.w, self.h = kind, x, y, w, h
+        self.tx, self.ty, self.tw, self.th = x, y, w, h
+        self.vx = self.vy = self.vw = self.vh = 0.0
+        self.k, self.d, self.color = k, d, color
+        self.blink, self.nb, self.mood = 0.0, random.uniform(1, 4), ""
+        self.ex = self.ey = None          # where the eyes sit (smoothed)
+
+    def set(self, x=None, y=None, w=None, h=None):
+        self.tx = self.tx if x is None else x
+        self.ty = self.ty if y is None else y
+        self.tw = self.tw if w is None else w
+        self.th = self.th if h is None else h
+
+    def squish(self, f=1.0):
+        self.vw += 320 * f
+        self.vh -= 160 * f
+
+    def step(self, dt):
+        for _ in range(max(1, int(dt / 0.012) + 1)):
+            h = dt / max(1, int(dt / 0.012) + 1)
+            self.vx += ((self.tx - self.x) * self.k - self.vx * self.d) * h
+            self.vy += ((self.ty - self.y) * self.k - self.vy * self.d) * h
+            self.vw += ((self.tw - self.w) * 200 - self.vw * 18) * h
+            self.vh += ((self.th - self.h) * 200 - self.vh * 18) * h
+            self.x += self.vx * h
+            self.y += self.vy * h
+            self.w = max(0.0, self.w + self.vw * h)
+            self.h = max(0.0, self.h + self.vh * h)
+
+    def moving(self):
+        return max(abs(self.vx), abs(self.vy), abs(self.vw), abs(self.vh)) > 2 or \
+            max(abs(self.tx - self.x), abs(self.ty - self.y), abs(self.tw - self.w), abs(self.th - self.h)) > .5
+
+    def box(self):
+        return self.x - self.w / 2, self.y - self.h / 2, self.x + self.w / 2, self.y + self.h / 2
+
+    def hit(self, x, y):
+        l, t, r, b = self.box()
+        return l <= x <= r and t <= y <= b
+
+
+# ============================================================== the Island window
+class Island:
+    def __init__(self, on_main_click=None, on_timer_done=None):
+        self.q = queue.Queue()
+        self.on_main_click, self.on_timer_done = on_main_click, on_timer_done
+        self.main = Blob("main", CX, -30, 44, 20)
+        self.state, self.state_t = "hidden", time.time()
+        self.txt, self.txt_t, self.placeholder = "", 0.0, ""
+        self.title, self.body, self.body_t, self.color = "", "", 0.0, AMBER
+        self.card_h = 140
+        self.timer = None        # {"b": Blob, "end": t, "merge": t|None}
+        self.music = None        # {"b": Blob, "title": str, "big": bool, "merge": t|None}
+        self.drip = None         # {"b": Blob, "text", "phase", "t"}
+        self.drip_q = []
+        self.pops = []
+        self.level = 0.0
+        self.talking = False
+        self.dash = False
+        self.hide_at = None
+        self.shown = False
+        self.mouse = (CX, 200)
+        self.last_mouse = None
+        self.ready = threading.Event()
+
+    # ---------- thread-safe API (called from other threads) ----------
+    def call(self, fn, *a):
+        self.q.put((fn, a))
+
+    def wake(self, placeholder="Listening…"):
+        self.call(self._set_state, "listen", "", placeholder)
+
+    def heard(self, text):
+        self.call(self._heard, text)
+
+    def think(self):
+        self.call(self._set_state, "think")
+
+    def answer(self, title, body, color=AMBER, mood=""):
+        self.call(self._answer, title, body, color, mood)
+
+    def idle(self):
+        self.call(self._set_state, "idle")
+
+    def hide(self):
+        self.call(self._set_state, "hidden")
+
+    def start_timer(self, seconds):
+        self.call(self._timer, seconds)
+
+    def start_music(self, title):
+        self.call(self._music, title)
+
+    def stop_music(self):
+        self.call(self._music_off)
+
+    def add_drip(self, text, color=BLUE):
+        self.call(self.drip_q.append, (text, color))
+
+    def set_dashboard(self, is_open):
+        self.call(setattr, self, "dash", is_open)
+
+    def set_level(self, v):
+        self.level = v
+
+    # ---------- state changes (island thread) ----------
+    def _set_state(self, s, txt=None, placeholder=None):
+        if s in ("listen", "card") and self.music and self.music["big"]:
+            self.music["big"] = False
+        prev, self.state, self.state_t = self.state, s, time.time()
+        if txt is not None:
+            self.txt, self.txt_t = txt, time.time()
+        if placeholder is not None:
+            self.placeholder = placeholder
+        if s == "listen" and prev in ("hidden", "idle"):
+            self.main.squish(.6)
+        if s == "idle":
+            self.main.squish(-.5)
+            self.hide_at = time.time() + 8
+            self.main.mood = "happy" if prev == "card" else self.main.mood
+            self._mood_until = time.time() + .9
+        else:
+            self.hide_at = None
+
+    def _heard(self, text):
+        self.txt, self.txt_t = text, time.time()
+
+    def _answer(self, title, body, color, mood):
+        self.title, self.body, self.body_t, self.color = title, body, time.time(), color
+        lines = self._wrap(body, self.f_body, 378)
+        self.card_h = 72 + 21 * min(len(lines), 4) + 6
+        self._set_state("card")
+        self.main.squish(.8)
+        self.main.mood = mood
+        self._mood_until = time.time() + 99 if mood else 0
+
+    def _timer(self, seconds):
+        if self.timer:
+            self.timer["end"] = time.time() + seconds
+            return
+        self._ensure_visible()
+        b = Blob("timer", self.main.x + 30, 24, 26, 26, k=110, d=12, color=GREEN)
+        self.timer = {"b": b, "end": time.time() + seconds, "merge": None}
+        self.main.squish(-.4)
+
+    def _music(self, title):
+        self._ensure_visible()
+        if self.music:
+            self.music["title"] = title
+            return
+        b = Blob("music", self.main.x - 30, 24, 26, 26, k=110, d=12, color=PINK)
+        self.music = {"b": b, "title": title, "big": False, "merge": None}
+        self.main.squish(-.4)
+
+    def _music_off(self):
+        if self.music and not self.music["merge"]:
+            self.music["big"] = False
+            self.music["merge"] = time.time()
+
+    def _ensure_visible(self):
+        if self.state == "hidden":
+            self._set_state("idle")
+
+    def _pop(self, x, y, glyph, color):
+        self.pops.append([x, y, time.time(), glyph, color])
+
+    # ---------- clicks ----------
+    def _click(self, px, py):
+        x, y = px / self.s, py / self.s
+        if self.drip and self.drip["b"].hit(x, y):
+            if self.drip["phase"] == "drop":
+                self.drip["phase"], self.drip["t"] = "up", time.time()
+            return
+        if self.music and self.music["b"].hit(x, y) and not self.music["merge"]:
+            m, b = self.music, self.music["b"]
+            if m["big"]:
+                rel = x - (b.x + b.w / 2)
+                if rel > -100:
+                    key = "prev" if rel < -66 else "play" if rel < -34 else "next"
+                    media_key(key)
+                    b.squish(.4)
+                    self._pop(x, b.y - b.h / 2, {"prev": "⏮", "play": "⏯", "next": "⏭"}[key], PINK)
+                    return
+                m["big"] = False
+            elif self.state in ("idle", "hidden"):
+                m["big"] = True
+            return
+        if self.timer and self.timer["b"].hit(x, y):
+            self.timer["b"].squish(.6)
+            return
+        if self.main.hit(x, y):
+            if self.state == "card":
+                self._set_state("idle")
+            elif self.state in ("idle", "hidden") and self.on_main_click:
+                if self.music and self.music["big"]:
+                    self.music["big"] = False
+                    return
+                threading.Thread(target=self.on_main_click, daemon=True).start()
+
+    # ---------- layout: where everything should be ----------
+    def _layout(self, now):
+        m = self.main
+        busy = bool(self.timer or self.music or self.drip or self.drip_q)
+        if self.state == "hidden" and busy:
+            self._set_state("idle")
+        if self.state == "idle" and not busy and self.hide_at and now > self.hide_at:
+            self._set_state("hidden")
+        if self.state == "idle" and busy:
+            self.hide_at = None
+        expanded = self.state in ("listen", "think", "card")
+        big = bool(self.music and self.music["big"] and not expanded)
+        if self.state == "hidden":
+            m.set(CX, -30, 44, 20)
+        elif big:
+            m.set(CX + 166, 24, 64, 32)
+        else:
+            w, h = {"idle": (118, 32), "listen": (420, 48), "think": (420, 48), "card": (420, self.card_h)}[self.state]
+            m.set(CX, 8 + h / 2, w, h)
+        half = max(m.tw / 2, 59) if not big else 0
+        if self.timer:
+            b, t = self.timer["b"], self.timer
+            if t["merge"]:
+                b.k = 90
+                b.set(m.x, m.y, 24, 22)
+                if now - t["merge"] > .65:
+                    self.timer = None
+                    m.squish(1)
+                    m.mood, self._mood_until = "star", now + 1.4
+                    self._pop(m.x, m.y + 10, "⏰", GREEN)
+            else:
+                x = (CX + 166 + 32 + 12 + 52) if big else CX + half + 12 + 52
+                b.set(x, 24, 104, 32)
+                if t["end"] <= now:
+                    t["merge"] = now
+                    if self.on_timer_done:
+                        threading.Thread(target=self.on_timer_done, daemon=True).start()
+        if self.music:
+            mu, b = self.music, self.music["b"]
+            if mu["merge"]:
+                b.k = 90
+                b.set(m.x, m.y, 24, 22)
+                if now - mu["merge"] > .65:
+                    self.music = None
+                    m.squish(1)
+            elif mu["big"] and not expanded:
+                b.set(CX - 34, 38, 300, 60)
+            else:
+                mu["big"] = False
+                b.set(CX - half - 12 - 32, 24, 64, 32)
+        # notification drips
+        if not self.drip and self.drip_q and self.state != "hidden":
+            text, color = self.drip_q.pop(0)
+            b = Blob("drip", m.x, m.y + 6, 26, 24, k=30, d=8, color=color)
+            b.set(m.x, m.y + m.h / 2 + 16, 24, 26)
+            self.drip = {"b": b, "text": text, "phase": "stretch", "t": now}
+            m.squish(-.5)
+            m.mood, self._mood_until = "wide", now + .8
+        if self.drip:
+            d, b = self.drip, self.drip["b"]
+            age = now - d["t"]
+            if d["phase"] == "stretch" and age > .9:
+                d["phase"], d["t"], b.k, b.d = "drop", now, 140, 11
+            if d["phase"] == "drop":
+                tw = min(620, self.f_drip.getlength(d["text"]) / self.s + 74)
+                b.set(m.x, 8 + m.th + 34, tw, 40)
+                if age > 7:
+                    d["phase"], d["t"] = "up", now
+            if d["phase"] == "up":
+                b.k, b.d = 80, 11
+                b.set(m.x, m.y + m.h / 2 + 10, 30, 30)
+                if age > .35:
+                    d["phase"], d["t"] = "merge", now
+            if d["phase"] == "merge":
+                b.k = 90
+                b.set(m.x, m.y, 24, 22)
+                if age > .65:
+                    self.drip = None
+                    m.squish(1)
+                    m.mood, self._mood_until = "happy", now + 1
+                    self._pop(m.x, m.y + m.h / 2, "♥", PINK)
+        if m.mood and now > getattr(self, "_mood_until", 0) and self.state != "card":
+            m.mood = ""
+
+    def blobs(self):
+        out = [self.main]
+        for part in (self.timer, self.music, self.drip):
+            if part:
+                out.append(part["b"])
+        return out
+
+    # ---------- drawing ----------
+    def _setup_fonts(self):
+        s = self.s
+        self.f_txt = _font(["segoeui.ttf"], int(13.5 * s))
+        self.f_body = _font(["segoeui.ttf"], int(15.5 * s))
+        self.f_title = _font(["consolab.ttf", "consola.ttf"], int(11 * s))
+        self.f_mono = _font(["consolab.ttf", "consola.ttf"], int(13 * s))
+        self.f_drip = _font(["segoeui.ttf"], int(12.5 * s))
+        self.f_sym = _font(["seguisym.ttf"], int(13 * s))
+        self.f_symbig = _font(["seguisym.ttf"], int(16 * s))
+        self.f_song = _font(["seguisb.ttf", "segoeui.ttf"], int(13 * s))
+        self.f_small = _font(["segoeui.ttf"], int(11 * s))
+        lut = [0 if v < 96 else 255 if v > 124 else int((v - 96) * 255 / 28) for v in range(256)]
+        self.lut = lut
+        art = Image.new("RGB", (2, 2))
+        art.putdata([(255, 95, 210), (160, 100, 255), (200, 80, 230), (122, 92, 255)])
+        self.art = art.resize((int(38 * s), int(38 * s)), Image.BILINEAR)
+        am = Image.new("L", self.art.size, 0)
+        ImageDraw.Draw(am).rounded_rectangle([0, 0, am.size[0] - 1, am.size[1] - 1], radius=int(8 * s), fill=255)
+        self.art_mask = am
+
+    def _wrap(self, text, font, width):
+        words, lines, cur = text.split(), [], ""
+        for w in words:
+            t = (cur + " " + w).strip()
+            if font.getlength(t) / self.s <= width:
+                cur = t
+            else:
+                lines.append(cur)
+                cur = w
+        if cur:
+            lines.append(cur)
+        return lines
+
+    def _eye(self, d, g, x, y, small, mood, color, blink, alpha):
+        s = self.s
+        w, h = (6, 9) if small else (8, 12)
+        c = color + (int(255 * alpha),)
+        if mood in ("love", "star", "dizzy"):
+            ch, col = {"love": ("♥", (255, 95, 162)), "star": ("★", GOLD), "dizzy": ("✕", color)}[mood]
+            for dd in (d, g):
+                dd.text((x * s, y * s), ch, font=self.f_sym, fill=col + (int(255 * alpha),), anchor="mm")
+            return
+        if mood == "happy":
+            for dd in (d, g):
+                dd.arc([(x - 5) * s, (y - 3) * s, (x + 5) * s, (y + 7) * s], 195, 345, fill=c, width=max(2, int(2.5 * s)))
+            return
+        if mood == "wide":
+            w, h = w + 2, h + 3
+        h = max(1.2, h * blink)
+        box = [(x - w / 2) * s, (y - h / 2) * s, (x + w / 2) * s, (y + h / 2) * s]
+        for dd in (d, g):
+            dd.rounded_rectangle(box, radius=min(w, h) / 2 * s, fill=c)
+
+    def _eyes(self, d, g, b, cx, cy, small, now, color=None, alpha=1.0, hop=False):
+        b.nb -= self.dt
+        if b.nb < 0:
+            b.blink, b.nb = .13, random.uniform(2, 6)
+        b.blink = max(0.0, b.blink - self.dt)
+        if b.ex is None:
+            b.ex, b.ey = cx, cy
+        k = 1 - math.exp(-self.dt * 14)
+        b.ex += (cx - b.ex) * k
+        b.ey += (cy - b.ey) * k
+        mx, my = self.mouse
+        lx = max(-1, min(1, (mx - b.ex) / 220)) * 2.6
+        ly = max(-1, min(1, (my - b.ey) / 200)) * 2
+        gap = 6 if small else 9
+        bl = .12 if b.blink > 0 and not b.mood else 1
+        for i, sd in enumerate((-1, 1)):
+            off = -abs(math.sin(now * 7 + i * 1.6)) * 4 if hop else 0
+            self._eye(d, g, b.ex + sd * gap + lx, b.ey + ly + off, small, b.mood, color or b.color, bl, alpha)
+
+    def _render(self, now):
+        s, W, H = self.s, self.Wp, self.Hp
+        bl = [b for b in self.blobs() if b.w > 1 and b.h > 1]
+        goo = Image.new("L", (W, H), 0)
+        gd = ImageDraw.Draw(goo)
+        for b in bl:
+            l, t, r, bt = b.box()
+            gd.rounded_rectangle([l * s, t * s, r * s, bt * s], radius=min(b.h, b.w) / 2 * s, fill=255)
+        mask = goo.filter(ImageFilter.GaussianBlur(6 * s)).point(self.lut)
+        shadow = mask.filter(ImageFilter.GaussianBlur(5 * s))
+        rim = ImageChops.subtract(mask, mask.filter(ImageFilter.MinFilter(3)))
+
+        content = self._content = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        d, g = ImageDraw.Draw(content), ImageDraw.Draw(glow)
+        self._draw_main(d, g, now)
+        if self.timer:
+            b = self.timer["b"]
+            self._eyes(d, g, b, b.x - b.w / 2 + 24 if b.w > 72 else b.x, b.y, True, now, GREEN)
+            if b.w > 72:
+                left = max(0, self.timer["end"] - now)
+                d.text(((b.x + b.w / 2 - 12) * s, b.y * s), f"{int(left // 60)}:{int(left % 60):02d}", font=self.f_mono,
+                       fill=GREEN + (255,), anchor="rm")
+        if self.music:
+            self._draw_music(d, g, now)
+        if self.drip:
+            b, dr = self.drip["b"], self.drip
+            self._eyes(d, g, b, b.x - b.w / 2 + 22 if b.w > 60 else b.x, b.y, True, now, dr["b"].color)
+            if b.w > 90 and dr["phase"] == "drop":
+                a = int(255 * ease((b.w - 90) / 120))
+                text = dr["text"]
+                maxw = (b.w - 52) * s
+                while text and self.f_drip.getlength(text) > maxw:
+                    text = text[:-2] + "…"
+                d.text(((b.x - b.w / 2 + 40) * s, b.y * s), text, font=self.f_drip, fill=(255, 255, 255, a), anchor="lm")
+
+        # numpy compositing (premultiplied BGRA for UpdateLayeredWindow)
+        m = np.asarray(mask, np.float32) / 255
+        sh = np.zeros_like(m)
+        dy = max(1, int(3 * s))
+        sh[dy:] = np.asarray(shadow, np.float32)[:-dy] / 255 * .38
+        A = m + sh * (1 - m)
+        rgb = np.zeros((H, W, 3), np.float32)
+        rgb += np.array([7, 7, 10], np.float32) * m[..., None]
+        rimf = np.asarray(rim, np.float32)[..., None] / 255 * .10
+        rgb += 255 * rimf * m[..., None]
+        gl = np.asarray(glow.filter(ImageFilter.GaussianBlur(3.5 * s)), np.float32) / 255
+        ct = np.asarray(content, np.float32) / 255
+        for layer, strength in ((gl, .9), (ct, 1.0)):
+            a = layer[..., 3] * m * strength
+            rgb = layer[..., :3] * 255 * a[..., None] + rgb * (1 - a[..., None])
+            A = a + A * (1 - a)
+        if self.pops:
+            pl = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            pd = ImageDraw.Draw(pl)
+            keep = []
+            for p in self.pops:
+                age = now - p[2]
+                if age < 1.1:
+                    keep.append(p)
+                    pd.text((p[0] * s, (p[1] - age * 30) * s), p[3], font=self.f_symbig, fill=p[4] + (int(255 * (1 - age / 1.1)),), anchor="mm")
+            self.pops = keep
+            pa = np.asarray(pl, np.float32) / 255
+            a = pa[..., 3]
+            rgb = pa[..., :3] * 255 * a[..., None] + rgb * (1 - a[..., None])
+            A = a + A * (1 - a)
+        out = np.empty((H, W, 4), np.uint8)
+        out[..., 0] = np.clip(rgb[..., 2], 0, 255)
+        out[..., 1] = np.clip(rgb[..., 1], 0, 255)
+        out[..., 2] = np.clip(rgb[..., 0], 0, 255)
+        out[..., 3] = np.clip(A * 255, 0, 255)
+        return out
+
+    def _draw_main(self, d, g, now):
+        s, m = self.s, self.main
+        if m.w < 2:
+            return
+        l, t = m.x - m.w / 2, m.y - m.h / 2
+        e = ease((m.w - 118) / (420 - 118))
+        ex = m.x + (l + 34 - m.x) * e
+        ey = m.y + (t + 24 - m.y) * e
+        self._eyes(d, g, m, ex, ey, False, now, self.color if self.state == "card" else AMBER, hop=self.state == "think")
+        if e < .3:
+            return
+        ta = int(255 * ease((e - .3) / .5))
+        right = m.x + m.w / 2
+        listening = self.state == "listen"
+        maxw = (right - 20 - (130 if listening else 0) - (l + 62)) * s
+        shown = self.txt[: int((now - self.txt_t) / .028) + 1] if self.txt else ""
+        if shown:
+            text, col = shown, (255, 255, 255, ta) if self.state != "card" else (138, 147, 166, ta)
+            while text and self.f_txt.getlength(text) > maxw:
+                text = "…" + text[2:]
+        else:
+            text, col = self.placeholder, (138, 147, 166, ta)
+        d.text(((l + 62) * s, (t + 24) * s), text, font=self.f_txt, fill=col, anchor="lm")
+        if listening:
+            lv = self.level
+            for i in range(16):
+                hh = 3 + lv * 29 * abs(math.sin(now * 9 + i * .7) * math.cos(now * 4.1 + i * 1.3)) + 2 * abs(math.sin(now * 2 + i))
+                x = right - 122 + i * 6.6
+                d.rounded_rectangle([x * s, (t + 24 - hh / 2) * s, (x + 3.2) * s, (t + 24 + hh / 2) * s], radius=1.6 * s,
+                                    fill=AMBER + (int(ta * (.45 + .55 * min(1, lv + .15))),))
+        if self.state == "card" and m.h > 80:
+            ca = int(255 * ease((now - self.state_t - .15) / .3) * ease((m.h - 80) / 40))
+            x = (l + 20) * s
+            for ch in self.title:            # letter-spaced title
+                d.text((x, (t + 58) * s), ch, font=self.f_title, fill=self.color + (ca,), anchor="lm")
+                x += self.f_title.getlength(ch) + 2.2 * s
+            shown = self.body[: int((now - self.body_t) / .015) + 1]
+            for i, line in enumerate(self._wrap(shown, self.f_body, 378)[:4]):
+                d.text(((l + 20) * s, (t + 82 + i * 21) * s), line, font=self.f_body, fill=(255, 255, 255, ca), anchor="lm")
+
+    def _draw_music(self, d, g, now):
+        s, mu = self.s, self.music
+        b = mu["b"]
+        if b.w < 4:
+            return
+        l = b.x - b.w / 2
+        if b.w < 120:                                          # small: dancing equalizer
+            for i in range(4):
+                hh = 3 + 11 * abs(math.sin(now * 6.5 + i * 1.7))
+                x = b.x - 9 + i * 5
+                d.rounded_rectangle([x * s, (b.y + 7 - hh) * s, (x + 3) * s, (b.y + 7) * s], radius=1.2 * s, fill=PINK + (255,))
+            return
+        a = int(255 * ease((b.w - 160) / 120))
+        if a <= 0:
+            return
+        art = self.art.copy().convert("RGBA")
+        art.putalpha(self.art_mask.point(lambda v: v * a // 255))
+        self._content.alpha_composite(art, (int((l + 14) * s), int((b.y - 19) * s)))
+        title = mu["title"]
+        while title and self.f_song.getlength(title) > 130 * s:
+            title = title[:-2] + "…"
+        d.text(((l + 62) * s, (b.y - 8) * s), title, font=self.f_song, fill=(255, 255, 255, a), anchor="lm")
+        d.text(((l + 62) * s, (b.y + 10) * s), "Now playing", font=self.f_small, fill=(138, 147, 166, a), anchor="lm")
+        for i, ch in enumerate("⏮⏯⏭"):
+            d.text(((b.x + b.w / 2 - 82 + i * 32) * s, b.y * s), ch, font=self.f_symbig, fill=(255, 143, 224, a), anchor="mm")
+
+    # ---------- window + loop ----------
+    def run(self):
+        try:
+            user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
+        except Exception:
+            pass
+        hinst = kernel32.GetModuleHandleW(None)
+        self._proc = WNDPROC(self._wndproc)
+        wc = WNDCLASSEXW(cbSize=ctypes.sizeof(WNDCLASSEXW), lpfnWndProc=self._proc, hInstance=hinst,
+                         hCursor=user32.LoadCursorW(None, ctypes.c_void_p(32649)), lpszClassName="JulyIsland")
+        user32.RegisterClassExW(ctypes.byref(wc))
+        ex = 0x80000 | 0x8 | 0x80 | 0x8000000        # LAYERED | TOPMOST | TOOLWINDOW | NOACTIVATE
+        self.hwnd = user32.CreateWindowExW(ex, "JulyIsland", "July Island", 0x80000000, 0, 0, 10, 10, None, None, hinst, None)
+        try:
+            dpi = user32.GetDpiForWindow(self.hwnd) or 96
+        except Exception:
+            dpi = 96
+        self.s = dpi / 96
+        self.Wp, self.Hp = int(LW * self.s), int(LH * self.s)
+        sw = user32.GetSystemMetrics(0)
+        self.pos = wt.POINT(int((sw - self.Wp) / 2), 0)
+        self._setup_fonts()
+        screen = user32.GetDC(None)
+        self.mdc = gdi32.CreateCompatibleDC(screen)
+        bmi = BITMAPINFOHEADER(biSize=40, biWidth=self.Wp, biHeight=-self.Hp, biPlanes=1, biBitCount=32, biCompression=0)
+        self.bits = ctypes.c_void_p()
+        hbmp = gdi32.CreateDIBSection(self.mdc, ctypes.byref(bmi), 0, ctypes.byref(self.bits), None, 0)
+        gdi32.SelectObject(self.mdc, hbmp)
+        self.screen = screen
+        self.ready.set()
+        msg = wt.MSG()
+        last = time.time()
+        top_t = 0
+        while True:
+            while user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
+                user32.TranslateMessage(ctypes.byref(msg))
+                user32.DispatchMessageW(ctypes.byref(msg))
+            while not self.q.empty():
+                fn, a = self.q.get_nowait()
+                try:
+                    fn(*a)
+                except Exception as e:
+                    print("island:", e, flush=True)
+            now = time.time()
+            self.dt = min(.05, now - last)
+            last = now
+            try:
+                self._tick(now)
+            except Exception as e:
+                print("island draw:", e, flush=True)
+                time.sleep(.5)
+            if self.shown and now - top_t > 2:      # stay above other always-on-top windows
+                top_t = now
+                user32.SetWindowPos(self.hwnd, wt.HWND(-1), 0, 0, 0, 0, 0x1 | 0x2 | 0x10)
+            busy = self.shown and (self.state in ("listen", "think") or any(b.moving() for b in self.blobs())
+                                   or self.pops or self.music or self.mouse != self.last_mouse
+                                   or (self.state == "card" and now - self.body_t < 4))
+            self.last_mouse = self.mouse
+            time.sleep(1 / 45 if busy else 1 / 12 if self.shown else .08)
+
+    def _tick(self, now):
+        self._layout(now)
+        for b in self.blobs():
+            b.step(self.dt)
+        need = not self.dash and (self.state != "hidden" or self.main.y > -14 or len(self.blobs()) > 1)
+        if need and not self.shown:
+            user32.ShowWindow(self.hwnd, 4)          # SW_SHOWNOACTIVATE
+            self.shown = True
+        elif not need and self.shown:
+            user32.ShowWindow(self.hwnd, 0)
+            self.shown = False
+        if not self.shown:
+            return
+        pt = wt.POINT()
+        user32.GetCursorPos(ctypes.byref(pt))
+        self.mouse = ((pt.x - self.pos.x) / self.s, (pt.y - self.pos.y) / self.s)
+        buf = self._render(now)
+        ctypes.memmove(self.bits, buf.ctypes.data, buf.nbytes)
+        size, src = wt.SIZE(self.Wp, self.Hp), wt.POINT(0, 0)
+        blend = BLENDFUNCTION(0, 0, 255, 1)
+        user32.UpdateLayeredWindow(self.hwnd, self.screen, ctypes.byref(self.pos), ctypes.byref(size), self.mdc,
+                                   ctypes.byref(src), 0, ctypes.byref(blend), 2)
+
+    def _wndproc(self, hwnd, msg, wparam, lparam):
+        if msg == 0x21:                              # WM_MOUSEACTIVATE -> don't steal focus
+            return 3
+        if msg == 0x201:                             # WM_LBUTTONDOWN
+            x, y = ctypes.c_short(lparam & 0xFFFF).value, ctypes.c_short((lparam >> 16) & 0xFFFF).value
+            try:
+                self._click(x, y)
+            except Exception as e:
+                print("island click:", e, flush=True)
+            return 0
+        return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+
+# ============================================================== voice: Emma
+class Speaker:
+    VOICE = "en-US-EmmaMultilingualNeural"
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.dir = Path(tempfile.gettempdir()) / "july-voice"
+        self.dir.mkdir(exist_ok=True)
+
+    def say(self, text):
+        text = text.strip()
+        if not text:
+            return
+        with self.lock:
+            path = self.dir / f"say{int(time.time() * 1000)}.mp3"
+            try:
+                import asyncio
+
+                import edge_tts
+                asyncio.run(edge_tts.Communicate(text, self.VOICE, rate="+4%").save(str(path)))
+                winmm.mciSendStringW(f'open "{path}" type mpegvideo alias julyvoice', None, 0, None)
+                winmm.mciSendStringW("play julyvoice wait", None, 0, None)
+                winmm.mciSendStringW("close julyvoice", None, 0, None)
+            except Exception as e:                   # offline: Windows' built-in voice
+                print("Emma voice unavailable, using Windows voice:", e, flush=True)
+                import subprocess
+                safe = text.replace("'", "''")
+                subprocess.run(["powershell", "-NoProfile", "-Command",
+                                f"Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer;"
+                                f"$s.SelectVoiceByHints('Female'); $s.Speak('{safe}')"],
+                               creationflags=0x08000000, timeout=60)
+            finally:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+
+# ============================================================== the companion (voice <-> brain <-> island)
+WORDS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
+         "nine": 9, "ten": 10, "fifteen": 15, "twenty": 20, "thirty": 30, "forty": 40, "forty-five": 45, "sixty": 60}
+VOICE_HINT = ("\n(voice mode via the desktop Island: answer in 1-2 short spoken sentences, no markdown, no lists. "
+              "If they asked for something long like code or an email, do it with your tools or say it's ready in the dashboard.)")
+
+
+def spoken(reply):
+    text = re.sub(r"```.*?```", " ", reply, flags=re.S)
+    text = re.sub(r"https?://\S+", "", text)
+    text = re.sub(r"[*_#`>|]", "", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    parts = re.split(r"(?<=[.!?])\s+", text)
+    out = ""
+    for p in parts:
+        if len(out) + len(p) > 230 and out:
+            break
+        out = (out + " " + p).strip()
+    return out or text[:230]
+
+
+def topic(text, tools):
+    t = text.lower() + " " + " ".join(tools)
+    if re.search(r"weather|rain|snow|temperature|forecast", t):
+        return "WEATHER", BLUE
+    if re.search(r"play_music|music|song|playlist", t):
+        return "MUSIC", PINK
+    if re.search(r"email|mail|inbox", t):
+        return "MAIL", BLUE
+    if re.search(r"remind", t):
+        return "REMINDER", AMBER
+    if re.search(r"calendar|class|due|assignment|homework|schedule", t):
+        return "TODAY", AMBER
+    return "JULY", AMBER
+
+
+class Companion:
+    def __init__(self, url, brain):
+        from . import clap
+        self.url, self.B = url, brain
+        self.island = Island(on_main_click=lambda: self.on_wake(None), on_timer_done=self.timer_done)
+        self.voice = Speaker()
+        self.busy = False
+        self.dash = False
+        on_word = self.on_wake
+        on_word.__func__.wants_audio = True
+        claps = Config.CLAP_TO_OPEN
+        self.listener = clap.ClapListener(lambda: self.on_wake(None), claps=max(claps, 1),
+                                          on_word=on_word if Config.VOICE_TO_OPEN else None)
+        if claps <= 0:
+            self.listener.clap = lambda t: None
+        self.listener.on_level = self.island.set_level
+
+    def start(self):
+        threading.Thread(target=self.island.run, daemon=True, name="island").start()
+        self.island.ready.wait(5)
+        self.listener.start()
+        threading.Thread(target=self._watch_dashboard, daemon=True, name="island-dash").start()
+        threading.Thread(target=self._greet, daemon=True).start()
+
+    def _greet(self):
+        time.sleep(2.5)
+        hour = time.localtime().tm_hour
+        part = "morning" if hour < 12 else "afternoon" if hour < 18 else "evening"
+        name = Config.USER_NAME if Config.USER_NAME and Config.USER_NAME != "friend" else ""
+        line = f"Good {part}{', ' + name if name else ''}! Just say July when you need me."
+        self.busy = True
+        self.island.answer("JULY", line, AMBER, "happy")
+        self._say(line)
+        time.sleep(1.2)
+        self.island.idle()
+        self.busy = False
+
+    def _watch_dashboard(self):
+        from .tools.pc_tools import _july_window
+        while True:
+            try:
+                is_open = bool(_july_window())
+            except Exception:
+                is_open = False
+            if is_open != self.dash:
+                self.dash = is_open
+                self.island.set_dashboard(is_open)
+                if is_open:
+                    self.listener.cancel_capture()
+            self.listener.paused = is_open           # the dashboard listens for itself while it's open
+            time.sleep(1)
+
+    # ---------- talking ----------
+    def _say(self, text):
+        self.listener.mute = True
+        self.island.talking = True
+        try:
+            self.voice.say(text)
+        finally:
+            self.island.talking = False
+            time.sleep(.25)
+            self.listener.ring.clear()
+            self.listener.mute = False
+
+    def on_wake(self, after=None):
+        if self.busy or self.dash:
+            return
+        self.busy = True
+        self.island.wake()
+        if after is not None and self.listener.voiced(after) > .35:
+            threading.Thread(target=self.process, args=(after,), daemon=True).start()
+        else:
+            self.listener.start_capture(self.process)
+
+    def process(self, audio, follow=False):
+        try:
+            if audio is None:
+                self.island.idle()
+                return
+            self.island.think()
+            text = self.stt(audio)
+            text = re.sub(r"^(hey |ok |okay )?(july|julie)[,.!]?\s*", "", text.strip(), flags=re.I)
+            if len(re.sub(r"[^a-z0-9]", "", text.lower())) < 2:
+                self.island.idle()
+                return
+            self.island.heard(text)
+            time.sleep(min(1.2, .028 * len(text) + .2))
+            if self.local(text):
+                return
+            self.island.think()
+            tools = []
+            from . import safety
+            since = safety.last_pending_id()
+            try:
+                reply = self.B.ask(text + VOICE_HINT, "web", on_tool=lambda n, a: self._tool(n, a, tools))
+            except Exception as e:
+                reply = f"Sorry, something went wrong: {e}"
+            line = spoken(reply)
+            title, color = topic(text, tools)
+            mood = "love" if re.search(r"\bthank", text, re.I) else "star" if re.search(r"\b(finished|done|submitted)\b", text, re.I) else ""
+            self.island.answer(title, line, color, mood)
+            if safety.pending("web", since):
+                self.island.add_drip("I need your OK for that — say “open dashboard” to approve.", AMBER)
+            if len(reply) > 400 or "```" in reply:
+                self.island.add_drip("The full answer is in your dashboard.", BLUE)
+            self._say(line)
+            time.sleep(1.0)
+            # follow-up without saying "July" again
+            self.island.wake("Anything else?")
+            self.listener.start_capture(lambda a: self.process(a, follow=True), wait=4.5)
+            return "follow"
+        finally:
+            if not getattr(self.listener, "capture", None):
+                self.busy = False
+
+    def _tool(self, name, args, tools):
+        tools.append(name)
+        if name == "play_music":
+            q = (args or {}).get("query", "Music") if isinstance(args, dict) else "Music"
+            self.island.start_music(str(q).title()[:40])
+
+    def stt(self, audio):
+        wav = io.BytesIO()
+        gain = 0.9 / max(float(np.max(np.abs(audio))), 1e-4)
+        with wave.open(wav, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(16000)
+            w.writeframes(np.clip(audio * gain * 32767, -32768, 32767).astype("<i2").tobytes())
+        if hasattr(self.B, "_generate") and hasattr(self.B, "client"):
+            try:
+                from google.genai import types
+                r = self.B._generate([types.Content(role="user", parts=[
+                    types.Part.from_bytes(data=wav.getvalue(), mime_type="audio/wav"),
+                    types.Part(text="Transcribe this short spoken command to an assistant named July, exactly as said, in "
+                                    "English. Reply with only the words. If there is no clear speech reply with nothing.")])],
+                    types.GenerateContentConfig(max_output_tokens=120, temperature=0))
+                return (r.text or "").strip().strip('"')
+            except Exception as e:
+                print("Gemini transcription failed, using offline:", e, flush=True)
+        return self.listener.transcribe(audio)
+
+    # ---------- things the Island does itself ----------
+    def local(self, text):
+        t = text.lower().strip(" .!?")
+        if re.search(r"\b(open|show|launch|bring up|start)\b.*\bdashboard\b", t) or t in ("dashboard",):
+            self.island.answer("DASHBOARD", "Opening your dashboard.", AMBER)
+            self._say("Opening your dashboard.")
+            from .clap import show_july
+            show_july(self.url)
+            self.island.hide()
+            return True
+        m = re.search(r"timer for (\d+|[a-z-]+)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)", t)
+        if m:
+            n = int(m.group(1)) if m.group(1).isdigit() else WORDS.get(m.group(1), 0)
+            if n:
+                unit = m.group(2)
+                sec = n * (3600 if unit.startswith("h") else 60 if unit.startswith("m") else 1)
+                self.island.start_timer(sec)
+                nice = f"{n} {'hour' if unit.startswith('h') else 'minute' if unit.startswith('m') else 'second'}{'s' if n != 1 else ''}"
+                self.island.answer("TIMER", f"{nice} — starting now.", GREEN)
+                self._say(f"Timer set for {nice}.")
+                time.sleep(.6)
+                self.island.idle()
+                return True
+        if re.fullmatch(r"(pause|stop|resume|unpause)( the)?( music| song| it)?|(play|resume) (the )?music", t) or \
+                re.search(r"\b(pause|stop) (the )?(music|song)\b", t):
+            media_key("play")
+            if t.startswith("stop"):
+                self.island.stop_music()
+            self.island.idle()
+            return True
+        if re.search(r"\b(next|skip)( the)? (song|track)\b|^(next|skip)$", t):
+            media_key("next")
+            self.island.idle()
+            return True
+        if re.search(r"\bprevious (song|track)\b|^(previous|go back)$", t):
+            media_key("prev")
+            self.island.idle()
+            return True
+        if t in ("never mind", "nevermind", "cancel", "nothing", "no", "no thanks", "that's all", "thats all", "go away", "hide"):
+            self.island.idle() if t not in ("go away", "hide") else self.island.hide()
+            return True
+        return False
+
+    def timer_done(self):
+        self.island.add_drip("⏰  Your timer is done!", GREEN)
+        if not self.busy and not self.dash:
+            self._say("Your timer is done!")
+
+    def notify(self, text):
+        """Reminders and other notifications from the scheduler."""
+        self.island.add_drip(text.replace("\n", " ")[:120], AMBER)
+        if not self.busy and not self.dash:
+            threading.Thread(target=self._say, args=(spoken(text),), daemon=True).start()
+
+
+def start(url, brain):
+    global current
+    current = Companion(url, brain)
+    current.start()
+    return current

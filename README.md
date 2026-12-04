@@ -25,6 +25,7 @@ Built by [@Somadularavikumar](https://github.com/Somadularavikumar).
 | 📚 **Study mode** | Pomodoro timer on the orb with lofi music and breaks. "Quiz me on…" asks one question at a time and keeps score. |
 | 🎭 **Personalities** | "Be sarcastic", "hype coach", "formal", "talk like a pirate"… |
 | 🎵 **Visualizer & clap** | The galaxy dances to music; double-clap to wake her. |
+| 🫧 **Desktop Island** | Say "July" (or clap) and a little gooey island with eyes drops from the top of your screen, listens, and answers out loud in a card. Timers pop out as a green twin, music becomes a pink twin you can tap to swap into a full player (⏮ ⏯ ⏭), and notifications drip down as bubbles. Say **"open dashboard"** to open the full July window. `ISLAND=0` in `.env` turns it off. |
 | 👏 **Open with a clap or her name** | With her window closed, one clap or saying "July" opens her (offline speech recognition, nothing leaves the laptop). |
 | ⏰ **Organizer** | To-dos, reminders (one-off and recurring), notes, memory ("remember that…"), expenses, calculator, daily briefing. |
 | 🍽 **Calorie tracker** | "I had two eggs and toast" → July estimates calories + protein/carbs/fat and logs them. "Scan my food" takes a camera photo and estimates it (Gemini). Daily goal, weekly summary, dashboard panel. |
@@ -47,7 +48,7 @@ copy .env.example .env
    ```bash
    python -m july web
    ```
-   She opens in her own Edge window, greets you and starts listening. Say **"July, what's the weather?"**
+   She greets you and waits on your desktop as the Island (the full dashboard stays closed until you say "open dashboard"). Say **"July, what's the weather?"**
 
 Other ways to run her: `python -m july cli` (text chat), `python -m july telegram` (phone bot only), `python -m july voice` (no browser, needs `requirements-voice.txt`).
 
@@ -123,6 +124,7 @@ july/
   tools/canvas_tools.py Canvas LMS
   tools/pc_tools.py     volume, brightness, media keys, lock, screenshots, screen vision, personality
   clap.py               clap / "July" listener that opens her window
+  island.py             desktop Island (always-on-top bubble, timer/music twins, drips)
   interfaces/           web.py (HUD server), cli.py, telegram_bot.py, voice.py
   web/index.html        the HUD (orb, panels, voice, motion sensor)
 launch_july.pyw         desktop launcher (no console)

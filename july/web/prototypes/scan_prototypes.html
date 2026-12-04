@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>July · Scan Prototypes</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+html,body{margin:0;height:100%;background:#000;color:#cfe9ff;font-family:"Segoe UI",sans-serif;overflow:hidden}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+#hud{pointer-events:none}
+#ui{position:fixed;left:0;right:0;top:0;display:flex;gap:8px;padding:14px 18px;align-items:center;flex-wrap:wrap;z-index:2;background:linear-gradient(#000c,transparent)}
+button{background:#0b1426cc;color:#bfe6ff;border:1px solid #1f3b66;padding:7px 12px;border-radius:6px;font:600 12px "Segoe UI",sans-serif;letter-spacing:.08em;cursor:pointer}
+button:hover{border-color:#38d6ff}
+button.on{background:#123a5a;border-color:#38d6ff;color:#fff;box-shadow:0 0 14px #38d6ff55}
+.sep{width:1px;height:26px;background:#1f3b66;margin:0 6px}
+#info{position:fixed;left:24px;bottom:24px;max-width:430px;z-index:2;pointer-events:none}
+#info h2{margin:0 0 6px;font:700 22px "Segoe UI";letter-spacing:.14em;color:#fff}
+#info p{margin:0;font-size:15px;line-height:1.5;color:#9cc3e6}
+#err{position:fixed;inset:0;display:none;place-items:center;color:#f88;font:14px Consolas;z-index:3;white-space:pre-wrap;padding:40px}
+</style></head><body>
+<canvas id="cv"></canvas>
+<canvas id="hud"></canvas>
+<div id="ui">
+  <button data-p="0">A · DEEP SCAN+</button>
+  <button data-p="1">B · VOXEL FORGE</button>
+  <button data-p="2">C · LIDAR</button>
+  <button data-p="3">D · NEURAL X-RAY</button>
+  <button data-p="4">E · SONAR</button>
+  <span class="sep"></span>
+  <button data-s="0">IDLE</button><button data-s="1">LISTENING</button><button data-s="2">THINKING</button><button data-s="3">SPEAKING</button>
+  <span class="sep"></span>
+  <button id="demo">▶ DEMO LOOP</button>
+</div>
+<div id="info"><h2></h2><p></p></div>
+<div id="err"></div>
+
+<script id="fs" type="x-shader/x-fragment">
+precision highp float;
+uniform vec2 uRes;
+uniform float uT, uLvl, uState, uYaw, uPitch, uRoll, uBreath, uStyle, uScan;
+uniform vec3 uCol, uCol2, uPing;
+const float CAMY = -.42, CAMZ = 4.1, FADE = -1.15;
+
+mat2 rot(float a){ float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
+float smin(float a, float b, float k){ float h = clamp(.5 + .5 * (b - a) / k, 0., 1.); return mix(b, a, h) - k * h * (1. - h); }
+float smax(float a, float b, float k){ return -smin(-a, -b, k); }
+float sdEll(vec3 p, vec3 r){ float k0 = length(p / r), k1 = length(p / (r * r)); return k0 * (k0 - 1.) / k1; }
+float sdCap(vec3 p, vec3 a, vec3 b, float r){ vec3 pa = p - a, ba = b - a; float h = clamp(dot(pa, ba) / dot(ba, ba), 0., 1.); return length(pa - ba * h) - r; }
+float hash(vec3 p){ p = fract(p * .3183099 + .1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float noise(vec3 x){ vec3 i = floor(x), f = fract(x); f = f * f * (3. - 2. * f);
+  return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z); }
+
+const vec3 PIVOT = vec3(0., -.55, -.05);
+vec3 headSpace(vec3 p){ vec3 h = p - PIVOT; h.xy *= rot(uRoll); h.yz *= rot(uPitch); h.xz *= rot(uYaw); return h + PIVOT; }
+vec2 map(vec3 p){
+  vec3 q = p; q.y -= uBreath * .012;
+  vec3 h = headSpace(q);
+  float d = sdEll(h - vec3(0., .28, -.12), vec3(.6, .66, .72));
+  vec3 f = h - vec3(0., -.3, .12); f.x *= 1. + .9 * clamp(-f.y, 0., .6);
+  d = smin(d, sdEll(f, vec3(.38, .5, .4)), .22);
+  d = smin(d, sdEll(h - vec3(0., -.78, .2), vec3(.11, .1, .11)), .12);
+  vec3 c = h; c.x = abs(c.x);
+  d = smin(d, sdEll(c - vec3(.3, -.2, .24), vec3(.12, .1, .12)), .15);
+  d = smax(d, -sdEll(c - vec3(.36, .12, .3), vec3(.08, .2, .1)), .12);
+  vec3 e = c - vec3(.245, -.05, .355); e.xy *= rot(-.5);
+  d = smax(d, -sdEll(e, vec3(.215, .115, .15)), .035);
+  float eye = sdEll(e, vec3(.214, .113, .146));
+  d = smin(d, sdEll(h - vec3(0., -.33, .52), vec3(.032, .08, .04)), .06);
+  d = smax(d, -sdEll(c - vec3(.026, -.4, .545), vec3(.011, .007, .03)), .01);
+  d = smax(d, -sdEll(h - vec3(0., -.57, .42), vec3(.085, .007, .08)), .015);
+  d = smin(d, sdCap(q, vec3(0., -.45, -.1), vec3(0., -1.4, -.12), .15), .16);
+  d = smin(d, sdEll(q - vec3(0., -1.62, -.12), vec3(1., .32, .42)), .32);
+  return eye < d ? vec2(eye, 2.) : vec2(d, 1.);
+}
+vec3 calcN(vec3 p){ vec2 e = vec2(.0015, -.0015);
+  return normalize(e.xyy * map(p + e.xyy).x + e.yyx * map(p + e.yyx).x + e.yxy * map(p + e.yxy).x + e.xxx * map(p + e.xxx).x); }
+vec3 depthPal(float k){ k = clamp(k, 0., 1.);                                         // red -> yellow -> green -> cyan -> blue
+  return clamp(vec3(1.5 - abs(k * 4. - .5), 1.5 - abs(k * 4. - 2.), 1.5 - abs(k * 4. - 3.5)), 0., 1.); }
+const vec3 MOUTH = vec3(0., -.57, .45);
+
+// ---------- surface styles ----------
+vec3 shadeScan(vec3 p, vec3 n, vec3 rd, float mat, float back){
+  vec3 hs = p.y > -.7 ? headSpace(p) : p; float ndv = abs(dot(n, -rd)), fr = pow(1. - ndv, 2.2);
+  vec3 g = abs(fract(hs * 13.) - .5);
+  float diag = abs(fract((hs.x + hs.y) * 9.19) - .5);
+  float w = max(max(max(smoothstep(.45, .5, g.x), smoothstep(.45, .5, g.y)), smoothstep(.45, .5, g.z)), smoothstep(.46, .5, diag) * .7);
+  float vtx = smoothstep(.36, .5, g.x) * smoothstep(.36, .5, g.y) * smoothstep(.36, .5, g.z);
+  float above = smoothstep(uScan - .02, uScan + .06, p.y), band = exp(-abs(p.y - uScan) * 55.);
+  float broken = step(.55, noise(hs * 9. + floor(uT * 10.)));                        // unscanned part flickers in pieces
+  float pulse = 1. + uLvl * .8 * sin(hs.y * 20. - uT * 12.);
+  vec3 col = uCol * (fr * 1.3 + .03 + w * .85 * pulse * mix(1., .18 * broken, above) + vtx * 2.2 * (1. - above * .7));
+  col += mix(uCol, vec3(1.), .55) * band * 1.6;
+  col += vec3(1., .95, .8) * band * step(.93, hash(vec3(floor(hs.xz * 60.), floor(uT * 20.)))) * 3.;      // sparks at the cut
+  if (mat > 1.5) col = uCol2 * (pow(1. - ndv, 1.8) * 1.5 + .28 + uLvl * .7) + mix(uCol2, vec3(1.), .6) * pow(ndv, 10.) * (.15 + uLvl * 1.2);
+  return col * (back > .5 ? .3 : 1.);
+}
+vec3 shadeLidar(vec3 p, vec3 n, vec3 rd, float t, float mat, float back){
+  vec3 hs = p.y > -.7 ? headSpace(p) : p, q = hs * 46., c = floor(q);
+  vec3 j = c + .5 + (vec3(hash(c), hash(c + 7.), hash(c + 13.)) - .5) * .55;
+  float dd = length(q - j), dotv = smoothstep(.36, .18, dd);
+  float ang = atan(hs.x, hs.z), sw = mod(ang - uT * (uState > 1.5 && uState < 2.5 ? 4. : 1.6), 6.2832);
+  float sweep = exp(-sw * 1.6) * 1.6 + .35;
+  vec3 col = depthPal((t - 3.35) / 1.3) * dotv * sweep * (2.2 + uLvl * 2.5);
+  if (mat > 1.5) col = vec3(1.) * dotv * (2. + uLvl * 3.);
+  return col * (back > .5 ? .35 : 1.);
+}
+vec3 shadeXray(vec3 p, vec3 n, vec3 rd, float mat, float back){
+  float ndv = abs(dot(n, -rd));
+  vec3 col = uCol * (pow(1. - ndv, 1.6) * 1.1 + .02);
+  if (mat > 1.5) col = uCol * (pow(1. - ndv, 1.2) * 1.4 + .1);
+  return col * (back > .5 ? .45 : 1.);
+}
+vec3 shadeSonar(vec3 p, vec3 n, vec3 rd, float mat, float back){
+  vec3 hs = p.y > -.7 ? headSpace(p) : p; float ndv = abs(dot(n, -rd));
+  float d = length(hs - uPing), rate = uState > 2.5 ? 1.6 : uState > .5 && uState < 1.5 ? 1.1 : .45;
+  float cont = smoothstep(.4, .5, abs(fract(d * 14. - uT * rate * 2.) - .5));
+  float fronts = 0.;
+  for (int k = 0; k < 3; k++){ float fk = fract(uT * rate * .35 + float(k) / 3.) * 3.2; fronts += exp(-abs(d - fk) * 14.) * (1. - fk / 3.2); }
+  vec3 col = uCol * (pow(1. - ndv, 2.) * .8 + .015 + cont * (.38 + fronts * 1.5)) + uCol2 * fronts * cont * (1.6 + uLvl * 2.5) + uCol2 * fronts * .25;
+  if (mat > 1.5) col += uCol * (.12 + pow(1. - ndv, 2.) * .6) + uCol2 * uLvl * .4;
+  return col * (back > .5 ? .3 : 1.);
+}
+
+// ---------- voxel traversal (B) ----------
+const float CS = .055;
+vec3 voxel(vec3 ro, vec3 rd, out float vt, out vec3 vn, out vec3 vcell, out float vmat){
+  vt = -1.; vn = vec3(0.); vcell = vec3(0.); vmat = 0.;
+  vec3 bmin = vec3(-1.15, -1.85, -.95), bmax = vec3(1.15, 1.05, .85), inv = 1. / rd;
+  vec3 t0 = (bmin - ro) * inv, t1 = (bmax - ro) * inv, tmn = min(t0, t1), tmx = max(t0, t1);
+  float tn = max(max(tmn.x, tmn.y), tmn.z), tf = min(min(tmx.x, tmx.y), tmx.z);
+  if (tn > tf || tf < 0.) return vec3(0.);
+  vec3 p = ro + rd * (tn + .001), cell = floor(p / CS), st = sign(rd), tDelta = abs(CS * inv);
+  vec3 tMax = ((cell + max(st, 0.)) * CS - ro) * inv;
+  vec3 mask = tmn.x >= tmn.y && tmn.x >= tmn.z ? vec3(1, 0, 0) : tmn.y >= tmn.z ? vec3(0, 1, 0) : vec3(0, 0, 1);
+  float tc = tn;
+  for (int i = 0; i < 180; i++){
+    vec2 m = map((cell + .5) * CS);
+    if (m.x < CS * .1){ vt = tc; vn = -mask * st; vcell = cell; vmat = m.y; return vec3(1.); }
+    if (tMax.x < tMax.y){ if (tMax.x < tMax.z){ cell.x += st.x; tc = tMax.x; tMax.x += tDelta.x; mask = vec3(1, 0, 0); } else { cell.z += st.z; tc = tMax.z; tMax.z += tDelta.z; mask = vec3(0, 0, 1); } }
+    else { if (tMax.y < tMax.z){ cell.y += st.y; tc = tMax.y; tMax.y += tDelta.y; mask = vec3(0, 1, 0); } else { cell.z += st.z; tc = tMax.z; tMax.z += tDelta.z; mask = vec3(0, 0, 1); } }
+    if (tc > tf) break;
+  }
+  return vec3(0.);
+}
+
+void main(){
+  vec2 uv = (gl_FragCoord.xy - .5 * uRes) / uRes.y;
+  if (uState > 1.5 && uState < 2.5 && uStyle < .5){
+    float b = floor(uv.y * 30. + uT * 7.), f = floor(uT * 12.);
+    if (hash(vec3(b, f, 1.)) > .88) uv.x += (hash(vec3(b, 2., f)) - .5) * .05; }
+  vec3 ro = vec3(0., CAMY, CAMZ), rd = normalize(vec3(uv, -1.3));
+
+  vec3 col = vec3(.002, .004, .008) + uCol * .018 * exp(-length(uv) * 2.);
+  float beam = smoothstep(.02, 0., abs(uv.x) - (.03 + (uv.y + .5) * .45)) * smoothstep(.55, -.5, uv.y);
+  col += uCol * beam * .055;
+  vec2 gp = uv * vec2(55., 28.) + vec2(0., -uT * 1.5); vec2 gi = floor(gp); float hp = hash(vec3(gi, 3.));
+  col += uCol * step(.93, hp) * smoothstep(.12, 0., length(fract(gp) - .5)) * beam * 2.2 * (.5 + .5 * sin(uT * 3. + hp * 40.));
+  vec2 pe = vec2(uv.x / .26, (uv.y + .475) / .03);
+  col += uCol * (smoothstep(.15, 0., abs(length(pe) - 1.)) * .9 + smoothstep(1., 0., length(pe)) * .25);
+
+  if (uStyle > .5 && uStyle < 1.5){                                                     // ---- B: voxels
+    float vt, vmat; vec3 vn, vc; vec3 ok = voxel(ro, rd, vt, vn, vc, vmat);
+    if (ok.x > .5){
+      vec3 hp3 = ro + rd * vt, cc = (vc + .5) * CS, fq = fract(hp3 / CS), dd = min(fq, 1. - fq) + abs(vn) * 9.;
+      float edge = smoothstep(.1, .0, min(min(dd.x, dd.y), dd.z));
+      float lam = .35 + .4 * max(dot(vn, normalize(vec3(-.5, .7, .6))), 0.) + .15 * max(dot(vn, vec3(0., 0., 1.)), 0.);
+      float wy = mod(uT * .55, 3.6) - 1.9, wave = exp(-abs(cc.y - wy) * 14.);
+      float spark = uState > 1.5 && uState < 2.5 ? step(.88, hash(vc + floor(uT * 9.))) : 0.;
+      float ring = uState > 2.5 ? exp(-abs(length(cc - MOUTH) - fract(uT * 1.8) * 1.6) * 12.) * (.5 + uLvl * 2.) : 0.;
+      float lis = uState > .5 && uState < 1.5 ? exp(-abs(length(cc - vec3(0., -.2, 0.)) - (1.4 - fract(uT * 1.2) * 1.4)) * 12.) : 0.;
+      vec3 base = vmat > 1.5 ? uCol2 * (1. + uLvl * 2.) : uCol;
+      vec3 bgc = col;
+      col = base * (lam * .32 + edge * 1.1) * (.8 + .4 * hash(vc)) + vec3(1.) * (wave * .6 + spark * 1.2 + ring + lis) * mix(uCol, vec3(1.), .4);
+      col = mix(bgc, col, smoothstep(FADE - .45, FADE, cc.y));
+    }
+  } else {                                                                                // ---- raymarched styles
+    float t = 0., glow = 0.; vec2 h = vec2(1e3, 0.); bool hit = false;
+    for (int i = 0; i < 110; i++){
+      vec3 p = ro + rd * t; h = map(p);
+      glow += exp(-max(h.x, 0.) * 22.) * .012;
+      if (h.x < .0006 * t){ hit = true; break; }
+      t += h.x * .9; if (t > 10.) break;
+    }
+    if (uStyle < .5){                                                                     // the scan sheet itself, slicing through
+      float tp = (uScan - ro.y) / rd.y;
+      if (tp > 0. && (!hit || tp < t + .6)){ vec3 pp = ro + rd * tp; float r = length(pp.xz * vec2(1., 1.3));
+        if (r < 1.35){ vec2 gg = abs(fract(pp.xz * 7.) - .5); float grid = max(smoothstep(.46, .5, gg.x), smoothstep(.46, .5, gg.y));
+          float a = (hit && tp > t ? .25 : 1.) * smoothstep(1.35, .6, r);
+          col += uCol * (.05 + grid * .22 + smoothstep(.04, 0., abs(r - 1.3)) * .8) * a; } } }
+    if (hit){
+      vec3 p = ro + rd * t, n = calcN(p);
+      float fade = smoothstep(FADE - .45, FADE, p.y);
+      float t2 = t + .01; vec2 hb = vec2(-1., 1.);
+      for (int i = 0; i < 48; i++){ hb = map(ro + rd * t2); if (hb.x > 0.) break; t2 += max(-hb.x, .01); }
+      vec3 pb = ro + rd * t2, nb = -calcN(pb); float fadeB = smoothstep(FADE - .45, FADE, pb.y);
+      if (uStyle < .5){ col += shadeScan(p, n, rd, h.y, 0.) * fade + shadeScan(pb, nb, rd, hb.y, 1.) * fadeB; }
+      else if (uStyle < 2.5){ col += shadeLidar(p, n, rd, t, h.y, 0.) * fade + shadeLidar(pb, nb, rd, t2, hb.y, 1.) * fadeB; }
+      else if (uStyle < 3.5){
+        col += shadeXray(p, n, rd, h.y, 0.) * fade + shadeXray(pb, nb, rd, hb.y, 1.) * fadeB;
+        float fs = uState > 1.5 && uState < 2.5 ? 7. : uState > 2.5 ? 4. : 1.5, act = uState > 1.5 && uState < 2.5 ? 1.6 : uState > 2.5 ? .8 + uLvl * 2. : uState > .5 ? .9 : .5;
+        float stp = (t2 - t) / 36.; vec3 emit = vec3(0.);
+        for (int i = 0; i < 36; i++){ vec3 pp = ro + rd * (t + stp * (float(i) + .5)), hh = headSpace(pp);
+          float brain = smoothstep(.02, -.08, sdEll(hh - vec3(0., .3, -.14), vec3(.46, .48, .56)));
+          float nr = pow(1. - abs(noise(hh * 8.5) * 2. - 1.), 30.);
+          float fire = pow(.5 + .5 * sin(hh.x * 9. + hh.y * 13. - hh.z * 7. - uT * fs), 24.);
+          float node = smoothstep(.93, 1., noise(hh * 15.)) * (.5 + .5 * sin(uT * fs * 1.5 + hash(floor(hh * 15.)) * 30.));
+          float spine = exp(-length(pp.xz - vec2(0., -.1)) * 30.) * step(pp.y, -.55) * step(-1.4, pp.y);
+          emit += (uCol2 * (nr * (.3 + fire * 4.) + node * 3.) * act * brain + uCol * spine * .6) * stp * 5.; }
+        col += emit * fade;
+      } else { col += shadeSonar(p, n, rd, h.y, 0.) * fade + shadeSonar(pb, nb, rd, hb.y, 1.) * fadeB; }
+    }
+    col += (uStyle > 1.5 && uStyle < 2.5 ? vec3(0.) : uCol) * glow * (uStyle > 2.5 && uStyle < 3.5 ? .3 : .45);
+  }
+  col *= .84 + .16 * sin(gl_FragCoord.y * 1.4 + uT * 18.);
+  col *= .94 + .06 * noise(vec3(uT * 9., 0., 0.));
+  col *= 1. - .4 * dot(uv * .9, uv * .9);
+  col = col * (2.51 * col + .03) / (col * (2.43 * col + .59) + .14);
+  col = pow(clamp(col, 0., 1.), vec3(1. / 2.2));
+  col += (hash(vec3(gl_FragCoord.xy, uT)) - .5) * .012;
+  gl_FragColor = vec4(col, 1.);
+}
+</script>
+<script>
+const cv = document.getElementById("cv"), gl = cv.getContext("webgl", { antialias: false, powerPreference: "high-performance" });
+const hud = document.getElementById("hud"), hc = hud.getContext("2d");
+function fail(m){ const e = document.getElementById("err"); e.style.display = "grid"; e.textContent = m; throw new Error(m); }
+if (!gl) fail("WebGL is not available in this browser.");
+function sh(type, src){ const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) fail(gl.getShaderInfoLog(s)); return s; }
+const prog = gl.createProgram();
+gl.attachShader(prog, sh(gl.VERTEX_SHADER, "attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}"));
+gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, document.getElementById("fs").textContent));
+gl.linkProgram(prog); if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) fail(gl.getProgramInfoLog(prog)); gl.useProgram(prog);
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+const U = {}; ["uRes","uT","uLvl","uState","uYaw","uPitch","uRoll","uBreath","uStyle","uScan","uCol","uCol2","uPing"].forEach(n => U[n] = gl.getUniformLocation(prog, n));
+
+let scale = .7;
+function size(){ const d = Math.min(2, devicePixelRatio || 1); cv.width = innerWidth * d * scale | 0; cv.height = innerHeight * d * scale | 0; gl.viewport(0, 0, cv.width, cv.height);
+  hud.width = innerWidth * d; hud.height = innerHeight * d; hc.setTransform(d, 0, 0, d, 0, 0); }
+addEventListener("resize", size); size();
+
+const STYLES = [
+  { name: "A · DEEP SCAN+", col: [1,.68,.25], col2: [1,.5,.2],
+    desc: "Your favourite, upgraded: a triangulated amber mesh, a visible laser sheet that slices through her with sparks at the cut, flickering unscanned areas, and measurement callouts that track the scan." },
+  { name: "B · VOXEL FORGE", col: [.2,.85,1], col2: [1,.35,.85],
+    desc: "Built from real 3D cubes. A build wave rolls up through her, cubes sparkle while she thinks, and ripple out from her mouth when she speaks. When she listens, a ring closes in." },
+  { name: "C · LIDAR", col: [.35,1,.6], col2: [1,1,1],
+    desc: "A self-driving-car style 3D point cloud, coloured by depth (red near, blue far). A radar sweep spins around her head, faster while she thinks." },
+  { name: "D · NEURAL X-RAY", col: [.6,.82,1], col2: [1,.55,.15],
+    desc: "A see-through skull with a glowing neural network inside. Neurons fire slowly at rest, race while she thinks and pulse with her voice. Her spine glows in the neck." },
+  { name: "E · SONAR", col: [.15,1,.85], col2: [1,.28,.32],
+    desc: "Sound made visible: rings travel across her face. Pings come from the top at rest, come in from the front while she listens, and burst out from her mouth when she speaks." }
+];
+const LABEL = ["STANDING BY", "LISTENING", "PROCESSING", "SPEAKING"];
+const S = { v: 0, state: 0, lvl: 0, tgt: 0, t: 0, col: [1,.68,.25], col2: [1,.5,.2], yaw: 0, pitch: 0, roll: 0, lx: 0, ly: 0, scan: 0, ping: [0, 1.6, 0], act: 40 };
+let demo = false, demoT = 0;
+const mix = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k), css = (c, a) => `rgba(${c[0]*255|0},${c[1]*255|0},${c[2]*255|0},${a})`;
+function pick(i){ S.v = i; S.col = STYLES[i].col.slice(); S.col2 = STYLES[i].col2.slice(); document.querySelectorAll("[data-p]").forEach(b => b.classList.toggle("on", +b.dataset.p === i));
+  document.querySelector("#info h2").textContent = STYLES[i].name; document.querySelector("#info p").textContent = STYLES[i].desc; }
+function setState(s){ S.state = s; document.querySelectorAll("[data-s]").forEach(b => b.classList.toggle("on", +b.dataset.s === s)); }
+document.querySelectorAll("[data-p]").forEach(b => b.onclick = () => pick(+b.dataset.p));
+document.querySelectorAll("[data-s]").forEach(b => b.onclick = () => { demo = false; document.getElementById("demo").classList.remove("on"); setState(+b.dataset.s); });
+document.getElementById("demo").onclick = e => { demo = !demo; demoT = 0; e.target.classList.toggle("on", demo); };
+addEventListener("keydown", e => { if (e.key >= "1" && e.key <= "5") pick(+e.key - 1); });
+addEventListener("mousemove", e => { S.lx = (e.clientX / innerWidth - .5) * 2; S.ly = (e.clientY / innerHeight - .5) * 2; });
+const SEQ = [[0, 4], [1, 2.5], [2, 3], [3, 4.5]];
+
+// project a 3D point (ignoring head rotation) to screen, for HUD callouts
+function proj(x, y, z){ const W = innerWidth, H = innerHeight, k = 1.3 / (4.1 - z); return [W / 2 + x * k * H, H / 2 - (y + .42) * k * H]; }
+const bars = new Array(32).fill(0);
+function callout(c, p, side, text, i){
+  const [x, y] = proj(...p), lx = x + side * 120, ly = y - 30, ex = lx + side * 170;
+  hc.strokeStyle = css(c, .6); hc.lineWidth = 1; hc.beginPath(); hc.moveTo(x, y); hc.lineTo(lx, ly); hc.lineTo(ex, ly); hc.stroke();
+  hc.fillStyle = css(c, .9); hc.beginPath(); hc.arc(x, y, 3, 0, 7); hc.fill();
+  hc.textAlign = side > 0 ? "right" : "left"; hc.fillText(text, ex, ly - 6);
+}
+function drawHud(t){
+  const W = innerWidth, H = innerHeight, c = S.col, st = S.state, v = S.v; hc.clearRect(0, 0, W, H);
+  hc.strokeStyle = css(c, .5); hc.lineWidth = 1.5; const m = 70, L = 34;
+  for (const [x, y, sx, sy] of [[m, m + 30, 1, 1], [W - m, m + 30, -1, 1], [m, H - m, 1, -1], [W - m, H - m, -1, -1]]){ hc.beginPath(); hc.moveTo(x, y + sy * L); hc.lineTo(x, y); hc.lineTo(x + sx * L, y); hc.stroke(); }
+  hc.font = "600 12px Consolas, monospace";
+  const pct = ((S.scan + 1.6) / 2.75 * 100) | 0;
+  const C = [
+    [[[.42, .55, .1], 1, "CRANIAL VOLUME  1,842 cc"], [[.26, -.05, .42], 1, "OCULAR ARRAY  2x  0.48 m"], [[-.2, -.62, .3], -1, "MANDIBLE  VESTIGIAL"], [[-.55, .2, 0], -1, "SCAN  " + Math.max(0, Math.min(100, pct)) + "%"]],
+    [[[.45, .5, 0], 1, "VOXELS  48,212"], [[-.5, .1, 0], -1, "RESOLUTION  5.5 cm"], [[.3, -.6, .2], 1, st === 2 ? "REBUILDING..." : "MESH  STABLE"]],
+    [[[.45, .5, 0], 1, "POINTS  1.2 M"], [[-.5, .1, 0], -1, "RANGE  4.1 m"], [[.3, -.6, .2], 1, "SWEEP  " + (st === 2 ? "40" : "16") + " Hz"]],
+    [[[.4, .45, 0], 1, "SYNAPTIC ACTIVITY  " + (S.act | 0) + "%"], [[-.45, .3, -.1], -1, "CORTEX  ONLINE"], [[0, -1, -.1], -1, "SPINAL LINK  OK"]],
+    [[[.45, .5, 0], 1, "PING  1.2 kHz"], [[-.5, .1, 0], -1, "ECHO  " + (3 + Math.sin(t * 2) * .4).toFixed(1) + " ms"], [[.2, -.57, .45], 1, st === 3 ? "VOICE OUT" : st === 1 ? "AUDIO IN" : "IDLE PING"]]
+  ][v];
+  C.forEach(([p, side, text], i) => callout(c, p, side, text, i));
+  hc.textAlign = "right"; hc.fillStyle = css(c, .85);
+  ["XENO-LINK // J.U.L.Y", "STATUS  " + LABEL[st]].forEach((s, i) => hc.fillText(s, W - m - 10, m + 70 + i * 19));
+  const bw = 6, x0 = W - m - 10 - bars.length * (bw + 3), y0 = m + 105;
+  for (let i = 0; i < bars.length; i++){ const target = st === 3 ? S.lvl * (.3 + .7 * Math.abs(Math.sin(t * 10 + i * .7))) : st === 1 ? .15 + .15 * Math.abs(Math.sin(t * 5 + i)) : .03;
+    bars[i] += (target - bars[i]) * .3; const h = 4 + bars[i] * 46; hc.fillStyle = css(mix(c, S.col2, i / bars.length), .8); hc.fillRect(x0 + i * (bw + 3), y0 + 50 - h, bw, h); }
+  const cx = W / 2, cy = H * .975; hc.save(); hc.translate(cx, cy); hc.scale(1, .13);
+  for (let k = 0; k < 2; k++){ hc.rotate(t * (k ? -.4 : .25)); hc.strokeStyle = css(c, .4); hc.lineWidth = 2; hc.setLineDash([22, 14 + k * 20]); hc.beginPath(); hc.arc(0, 0, H * (.3 + k * .07), 0, Math.PI * 2); hc.stroke(); }
+  hc.restore(); hc.setLineDash([]);
+}
+
+let last = performance.now(), fpsAcc = 0, fpsN = 0;
+function loop(now){
+  const dt = Math.min(.05, (now - last) / 1000); last = now; S.t += dt; const t = S.t;
+  fpsAcc += dt; fpsN++; if (fpsAcc > 2){ const fps = fpsN / fpsAcc; fpsAcc = 0; fpsN = 0; if (fps < 40 && scale > .4){ scale -= .1; size(); } else if (fps > 58 && scale < .9){ scale += .05; size(); } }
+  if (demo){ demoT += dt; const total = SEQ.reduce((a, s) => a + s[1], 0); let x = demoT % total, acc = 0; for (const [s, d] of SEQ){ if (x < acc + d){ if (S.state !== s) setState(s); break; } acc += d; } }
+  const st = S.state, V = STYLES[S.v];
+  S.tgt = st === 3 ? .3 + Math.abs(Math.sin(t * 9)) * .5 * Math.random() : st === 1 ? .15 + .2 * Math.abs(Math.sin(t * 4)) : st === 2 ? .25 + Math.sin(t * 3) * .08 : .04;
+  S.lvl += (S.tgt - S.lvl) * .15;
+  S.col = mix(S.col, st === 3 ? V.col.map(v => Math.min(1, v * 1.15)) : V.col, .05); S.col2 = mix(S.col2, V.col2, .05);
+  S.scan = Math.sin(t * (st === 2 ? 1.5 : .6)) * 1.15 - .35;
+  S.ping = mix(S.ping, st === 3 ? [0, -.57, .45] : st === 1 ? [0, -.1, 2.2] : [0, 1.6, 0], .08);
+  S.act += ((st === 2 ? 96 : st === 3 ? 70 + S.lvl * 30 : st === 1 ? 55 : 38) - S.act) * .03;
+  const ty = Math.sin(t * .27) * .2 + S.lx * .35, tp = Math.sin(t * .19) * .04 + S.ly * .12 + (st === 2 ? -.12 : 0) + (st === 3 ? Math.sin(t * 7) * S.lvl * .03 : 0), tr = st === 1 ? .1 : Math.sin(t * .23) * .03;
+  S.yaw += (ty - S.yaw) * .04; S.pitch += (tp - S.pitch) * .04; S.roll += (tr - S.roll) * .04;
+  gl.uniform2f(U.uRes, cv.width, cv.height); gl.uniform1f(U.uT, t); gl.uniform1f(U.uLvl, S.lvl); gl.uniform1f(U.uState, st);
+  gl.uniform1f(U.uYaw, S.yaw); gl.uniform1f(U.uPitch, S.pitch); gl.uniform1f(U.uRoll, S.roll); gl.uniform1f(U.uBreath, Math.sin(t * 1.3));
+  gl.uniform1f(U.uStyle, S.v); gl.uniform1f(U.uScan, S.scan); gl.uniform3fv(U.uPing, S.ping);
+  gl.uniform3fv(U.uCol, S.col); gl.uniform3fv(U.uCol2, S.col2);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  drawHud(t);
+  requestAnimationFrame(loop);
+}
+pick(+(location.hash.slice(1) || 0)); setState(0); requestAnimationFrame(loop);
+</script>
+</body></html>

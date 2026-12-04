@@ -12,6 +12,7 @@ import binascii
 import hmac
 import ipaddress
 import secrets
+import sys
 import threading
 import time
 from pathlib import Path
@@ -47,6 +48,9 @@ def notify(text):
     with _notes_lock:
         _notes.append({"id": len(_notes) + 1, "text": text, "ts": db.now_iso()})
     telegram_send(text)
+    from .. import island
+    if island.current:  # reminders drip out of the desktop Island too
+        island.current.notify(text)
 
 
 def _is_loopback(host):
@@ -256,10 +260,18 @@ def run():
     if Config.WEB_TOKEN:
         url += "?key=<WEB_TOKEN>"
     print(f"July HUD running at {url}  (Ctrl+C to stop)")
-    if not Config.WEB_TOKEN:
+    island_on = False
+    if not Config.WEB_TOKEN and Config.ISLAND and sys.platform == "win32":
+        try:  # the desktop Island: say "July" and it pops up; "open dashboard" opens this HUD
+            from .. import island
+            island.start(url, B)
+            island_on = True
+        except Exception as e:
+            print("Island unavailable, falling back to the dashboard:", e, flush=True)
+    if not Config.WEB_TOKEN and not island_on:
         from .. import clap
         clap.start(url)  # clap to open July even when her window is closed
 
-    if Config.WEB_OPEN_BROWSER and not Config.WEB_TOKEN:
+    if Config.WEB_OPEN_BROWSER and not Config.WEB_TOKEN and not island_on:
         threading.Timer(1.2, lambda: _open_browser(url)).start()
     app.run(host=Config.WEB_HOST, port=Config.WEB_PORT, threaded=True)
