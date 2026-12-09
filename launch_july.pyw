@@ -30,6 +30,7 @@ if running():
 else:
     pyw = Path(sys.executable).with_name("pythonw.exe")
     log = open(Config.DATA_DIR / "july.log", "a", encoding="utf-8")
+    env = dict(os.environ, PYTHONIOENCODING="utf-8")   # the log is UTF-8: emoji in messages must not crash a print
     subprocess.Popen([str(pyw if pyw.exists() else sys.executable), "-u", "-m", "july", "web"], cwd=ROOT,
-                     stdout=log, stderr=log, stdin=subprocess.DEVNULL,
+                     stdout=log, stderr=log, stdin=subprocess.DEVNULL, env=env,
                      creationflags=subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS)
