@@ -1,49 +1,49 @@
-"""Draws July's app icon (glowing cyan/magenta orb) and writes july/web/july.ico. No extra libraries needed."""
-import math
-import struct
-import zlib
+"""Turns July's app icon (july/web/july.svg, the Island Blob) into july.png and july.ico.
+
+Run:  python july/web/make_icon.py
+Draws the SVG with Microsoft Edge (headless, already on Windows) and resizes it with Pillow.
+"""
+import os
+import shutil
+import subprocess
+import tempfile
 from pathlib import Path
 
+from PIL import Image
 
-def png(size):
-    px = bytearray()
-    c = (size - 1) / 2
-    for y in range(size):
-        px.append(0)  # PNG filter byte
-        for x in range(size):
-            dx, dy = (x - c) / c, (y - c) / c
-            r = math.hypot(dx, dy)
-            ang = (math.atan2(dy, dx) + math.pi) / (2 * math.pi)
-            mix = 0.5 + 0.5 * math.sin(ang * 2 * math.pi)             # cyan <-> magenta around the ring
-            ring = math.exp(-((r - 0.78) / 0.07) ** 2)                 # bright outer ring
-            ring2 = 0.55 * math.exp(-((r - 0.56) / 0.035) ** 2)        # thin inner ring
-            core = math.exp(-(r / 0.30) ** 2)                          # glowing core
-            glow = 0.25 * math.exp(-(r / 0.45) ** 2)
-            edge = max(0.0, min(1.0, (0.97 - r) * size / 2))            # anti-aliased round edge
-            light = ring + ring2
-            R = 4 + 251 * min(1, core * 0.85 + light * mix + glow * 0.05)
-            G = 12 + 243 * min(1, core * 0.95 + light * (0.9 - 0.75 * mix) + glow * 0.55)
-            B = 28 + 227 * min(1, core + light * (1.0 - 0.15 * mix) + glow * 0.9)
-            px += bytes((int(min(255, R)), int(min(255, G)), int(min(255, B)), int(255 * edge)))
-
-    def chunk(t, d):
-        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)) +
-            chunk(b"IDAT", zlib.compress(bytes(px), 9)) + chunk(b"IEND", b""))
+HERE = Path(__file__).resolve().parent
+SVG = HERE / "july.svg"
+BIG = 1024
+ICO_SIZES = [16, 24, 32, 48, 64, 128, 256]
 
 
-def ico(path, sizes=(16, 32, 48, 64, 128, 256)):
-    imgs = [png(s) for s in sizes]
-    head = struct.pack("<HHH", 0, 1, len(sizes))
-    off, dirs = 6 + 16 * len(sizes), b""
-    for s, data in zip(sizes, imgs):
-        dirs += struct.pack("<BBBBHHII", s % 256, s % 256, 0, 0, 1, 32, len(data), off)
-        off += len(data)
-    Path(path).write_bytes(head + dirs + b"".join(imgs))
+def find_edge():
+    for p in (os.environ.get("ProgramFiles(x86)", ""), os.environ.get("ProgramFiles", "")):
+        exe = Path(p) / "Microsoft/Edge/Application/msedge.exe"
+        if p and exe.exists():
+            return str(exe)
+    for name in ("msedge", "chrome", "chromium", "google-chrome"):
+        if shutil.which(name):
+            return shutil.which(name)
+    raise SystemExit("Need Microsoft Edge or Chrome to draw the SVG.")
+
+
+def render(size=BIG):
+    """The SVG as a transparent size x size RGBA image."""
+    with tempfile.TemporaryDirectory() as tmp:
+        page, shot = Path(tmp) / "icon.html", Path(tmp) / "icon.png"
+        page.write_text(f"<html><body style='margin:0;background:transparent'>"
+                        f"<img src='{SVG.as_uri()}' width='{size}' height='{size}' style='display:block'>"
+                        f"</body></html>", encoding="utf-8")
+        subprocess.run([find_edge(), "--headless=new", "--disable-gpu", "--hide-scrollbars",
+                        "--default-background-color=00000000", f"--window-size={size},{size}",
+                        f"--user-data-dir={Path(tmp) / 'profile'}", f"--screenshot={shot}", page.as_uri()],
+                       check=True, capture_output=True, timeout=60)
+        return Image.open(shot).convert("RGBA").crop((0, 0, size, size))
 
 
 if __name__ == "__main__":
-    out = Path(__file__).with_name("july.ico")
-    ico(out)
-    Path(__file__).with_name("july.png").write_bytes(png(256))
-    print("wrote", out)
+    img = render()
+    img.resize((256, 256), Image.LANCZOS).save(HERE / "july.png")
+    img.save(HERE / "july.ico", sizes=[(s, s) for s in ICO_SIZES])
+    print("wrote", HERE / "july.png", "and", HERE / "july.ico")
