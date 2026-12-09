@@ -88,6 +88,7 @@ def media_key(name):
 
 # ============================================================== look
 AMBER, GREEN, PINK, BLUE, GOLD, RED = (255, 173, 64), (61, 255, 168), (255, 95, 210), (90, 184, 255), (255, 211, 77), (255, 107, 107)
+LAVENDER = (199, 210, 254)              # sleeping mode: closed eyes and floating z's
 LW, LH = 760, 330                       # window size in logical pixels; the Island hangs from the top centre
 CX = LW / 2
 FONTS = Path(r"C:\Windows\Fonts")
@@ -153,9 +154,10 @@ class Blob:
 
 # ============================================================== the Island window
 class Island:
-    def __init__(self, on_main_click=None, on_timer_done=None):
+    def __init__(self, on_main_click=None, on_timer_done=None, on_sleep_click=None):
         self.q = queue.Queue()
         self.on_main_click, self.on_timer_done = on_main_click, on_timer_done
+        self.on_sleep_click = on_sleep_click
         self.main = Blob("main", CX, -30, 44, 20)
         self.state, self.state_t = "hidden", time.time()
         self.txt, self.txt_t, self.placeholder = "", 0.0, ""
@@ -203,6 +205,10 @@ class Island:
     def hide(self):
         self.call(self._set_state, "hidden")
 
+    def sleep(self):
+        """The Sleepy Blob: a small pill with closed eyes and z's drifting off it, until she wakes up."""
+        self.call(self._set_state, "sleep")
+
     def start_timer(self, seconds):
         self.call(self._timer, seconds)
 
@@ -233,6 +239,10 @@ class Island:
         if s in ("listen", "card") and self.music and self.music["big"]:
             self.music["big"] = False
         prev, self.state, self.state_t = self.state, s, time.time()
+        if s == "sleep":
+            self.main.mood = "sleep"
+        elif prev == "sleep" and self.main.mood == "sleep":
+            self.main.mood = ""
         if txt is not None:
             self.txt, self.txt_t = txt, time.time()
         if placeholder is not None:
@@ -325,6 +335,11 @@ class Island:
             self.timer["b"].squish(.6)
             return
         if self.main.hit(x, y):
+            if self.state == "sleep":
+                if self.on_sleep_click:                  # poke the Sleepy Blob to wake her up
+                    self.main.squish(.6)
+                    threading.Thread(target=self.on_sleep_click, daemon=True).start()
+                return
             if self.state == "card":
                 self._set_state("idle")
             elif self.state in ("idle", "hidden") and self.on_main_click:
@@ -350,7 +365,8 @@ class Island:
         elif big:
             m.set(CX + 166, 24, 64, 32)
         else:
-            w, h = {"idle": (118, 32), "listen": (420, 48), "think": (420, 48), "card": (420, self.card_h)}[self.state]
+            w, h = {"idle": (118, 32), "sleep": (78, 26), "listen": (420, 48), "think": (420, 48),
+                    "card": (420, self.card_h)}[self.state]
             m.set(CX, 8 + h / 2, w, h)
         half = max(m.tw / 2, 59) if not big else 0
         if self.timer:
@@ -414,7 +430,7 @@ class Island:
                     m.squish(1)
                     m.mood, self._mood_until = "happy", now + 1
                     self._pop(m.x, m.y + m.h / 2, "♥", PINK)
-        if m.mood and now > getattr(self, "_mood_until", 0) and self.state != "card":
+        if m.mood and now > getattr(self, "_mood_until", 0) and self.state not in ("card", "sleep"):
             m.mood = ""
 
     def blobs(self):
@@ -436,6 +452,7 @@ class Island:
         self.f_symbig = _font(["seguisym.ttf"], int(16 * s))
         self.f_song = _font(["seguisb.ttf", "segoeui.ttf"], int(13 * s))
         self.f_small = _font(["segoeui.ttf"], int(11 * s))
+        self.f_z = {n: _font(["seguisb.ttf", "segoeui.ttf"], int(n * s)) for n in range(9, 17)}
         lut = [0 if v < 96 else 255 if v > 124 else int((v - 96) * 255 / 28) for v in range(256)]
         self.lut = lut
         self.shadow_lut = [int(v * .38) for v in range(256)]
@@ -475,6 +492,10 @@ class Island:
             for dd in (d, g):
                 dd.arc([(x - 5) * s, (y - 3) * s, (x + 5) * s, (y + 7) * s], 195, 345, fill=c, width=max(2, int(2.5 * s)))
             return
+        if mood == "sleep":                              # closed eyes: a soft downward curve
+            for dd in (d, g):
+                dd.arc([(x - 5) * s, (y - 6) * s, (x + 5) * s, (y + 3) * s], 15, 165, fill=c, width=max(2, int(2.2 * s)))
+            return
         if mood == "wide":
             w, h = w + 2, h + 3
         h = max(1.2, h * blink)
@@ -495,6 +516,8 @@ class Island:
         mx, my = self.mouse
         lx = max(-1, min(1, (mx - b.ex) / 220)) * 2.6
         ly = max(-1, min(1, (my - b.ey) / 200)) * 2
+        if b.mood == "sleep":                            # asleep: eyes don't follow the mouse
+            lx = ly = 0
         gap = 6 if small else 9
         bl = .12 if b.blink > 0 and not b.mood else 1
         for i, sd in enumerate((-1, 1)):
@@ -510,6 +533,10 @@ class Island:
             return None
         pad = 26
         boxes = [b.box() for b in bl] + [(p[0] - 14, p[1] - 50, p[0] + 14, p[1] + 14) for p in self.pops]
+        zzz = self.state == "sleep" and self.main.w > 40
+        if zzz:                                    # room for the z's drifting off to the right
+            m = self.main
+            boxes.append((m.x + m.w / 2, max(0, m.y - 20), m.x + m.w / 2 + 48, m.y + 16))
         X0 = max(0, int((min(b[0] for b in boxes) - pad) * s) // 4 * 4)
         X1 = min(W, int((max(b[2] for b in boxes) + pad) * s) + 1)
         Y1 = min(H, int((max(b[3] for b in boxes) + pad) * s) + 1)
@@ -587,6 +614,17 @@ class Island:
                             fill=p[4] + (int(255 * (1 - age / 1.1)),), anchor="mm")
             self.pops = keep
             frame = Image.alpha_composite(frame, pl)
+        if zzz:                                    # three z's drifting up and away, growing and fading
+            zl = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+            zd = ImageDraw.Draw(zl)
+            m = self.main
+            for i in range(3):
+                ph = (now / 2.6 + i / 3) % 1
+                x = m.x + m.w / 2 + 2 + ph * 34
+                y = m.y + 2 - ph * 12
+                a = int(235 * math.sin(math.pi * ph))
+                zd.text((x * s - X0, y * s - Y0), "z", font=self.f_z[9 + int(ph * 7)], fill=LAVENDER + (a,), anchor="mm")
+            frame = Image.alpha_composite(frame, zl)
         r, g_, b_, a = frame.convert("RGBa").split()          # premultiplied, as UpdateLayeredWindow wants
         return X0, Y0, w, h, Image.merge("RGBA", (b_, g_, r, a)).tobytes()
 
@@ -598,7 +636,8 @@ class Island:
         e = ease((m.w - 118) / (420 - 118))
         ex = m.x + (l + 34 - m.x) * e
         ey = m.y + (t + 24 - m.y) * e
-        self._eyes(d, g, m, ex, ey, False, now, self.color if self.state == "card" else AMBER, hop=self.state == "think")
+        eye = self.color if self.state == "card" else LAVENDER if self.state == "sleep" else AMBER
+        self._eyes(d, g, m, ex, ey, False, now, eye, hop=self.state == "think")
         if e < .3:
             return
         ta = int(255 * ease((e - .3) / .5))
@@ -717,6 +756,8 @@ class Island:
             busy = self.shown and (self.state in ("listen", "think") or any(b.moving() for b in self.blobs())
                                    or self.pops or self.music or self.mouse != self.last_mouse
                                    or (self.state == "card" and now - self.body_t < 4))
+            if self.state == "sleep":                # asleep: a calm 15 fps is plenty for drifting z's
+                busy = self.shown and any(b.moving() for b in self.blobs())
             self.last_mouse = self.mouse
             frame = 1 / 60 if busy else 1 / 15 if self.shown else .05
             time.sleep(max(.002, frame - (time.time() - now)))      # steady frame rate, whatever the draw took
@@ -1019,7 +1060,8 @@ class Companion:
     def __init__(self, url, brain):
         from . import clap
         self.url, self.B = url, brain
-        self.island = Island(on_main_click=lambda: self.sleeping or self.on_wake(None), on_timer_done=self.timer_done)
+        self.island = Island(on_main_click=lambda: self.sleeping or self.on_wake(None), on_timer_done=self.timer_done,
+                             on_sleep_click=self.wake_up)
         self.voice = Speaker()
         self.busy = False
         self.dash = False
@@ -1452,8 +1494,8 @@ class Companion:
 
     # ---------- sleeping mode: "July, shut down" ... "July, wake up" ----------
     def go_to_sleep(self):
-        """Island, dashboard, timers and music off. Only the offline ear stays on, listening for "July, wake up"
-        (nothing is sent online while she sleeps)."""
+        """Dashboard, timers and music off; the Island shrinks to the Sleepy Blob (closed eyes, drifting z's).
+        Only the offline ear stays on, listening for "July, wake up" (nothing is sent online while she sleeps)."""
         if self.study:
             self.study = None
         self.island.stop_timer()
@@ -1473,8 +1515,8 @@ class Companion:
         except Exception as e:
             print("[sleep] couldn't close the dashboard:", e, flush=True)
         time.sleep(.3)
-        self.island.hide()
-        print("[sleep] asleep: listening only for 'July, wake up'", flush=True)
+        self.island.sleep()                                     # the Sleepy Blob stays at the top of the screen
+        print("[sleep] asleep: listening only for 'July, wake up' (or click the Sleepy Blob)", flush=True)
 
     def sleep_wake(self, after=None):
         """Heard "July" while asleep: quietly check (offline) whether the rest was "wake up"."""

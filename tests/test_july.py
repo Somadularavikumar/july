@@ -496,3 +496,14 @@ def test_sleep_wake_and_quit_phrases():
         assert island.is_wake(t), t
     for t in ("turn off the lights", "quit studying", "stop the music", "what's up"):
         assert not (island.is_sleep(t) or island.is_quit(t) or island.is_wake(t)), t
+
+
+def test_island_sleepy_blob_state():
+    island = pytest.importorskip("july.island")
+    isl = island.Island()
+    isl._set_state("sleep")
+    isl._layout(isl.state_t + 60)               # long after: the sleepy blob must not hide itself
+    assert isl.state == "sleep" and isl.main.mood == "sleep"
+    assert (isl.main.tw, isl.main.th) == (78, 26)
+    isl._set_state("idle")                      # waking up opens her eyes again
+    assert isl.main.mood != "sleep"
