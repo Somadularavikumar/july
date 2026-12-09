@@ -484,3 +484,15 @@ def test_telegram_pairing_brute_force_is_stopped(monkeypatch):
     assert not scheduler.telegram_try_pair(666, code)          # code was cancelled after 5 wrong tries
     assert scheduler.telegram_owners() == list(Config.TELEGRAM_ALLOWED_USER_IDS)
     assert got and "5 times" in got[0]
+
+
+def test_sleep_wake_and_quit_phrases():
+    island = pytest.importorskip("july.island")
+    for t in ("shut down", "shutdown now", "go to sleep", "turn yourself off", "close the island", "power off"):
+        assert island.is_sleep(t) and not island.is_quit(t), t
+    for t in ("shut down completely", "quit for real", "turn off completely"):
+        assert island.is_quit(t) and not island.is_sleep(t), t
+    for t in ("wake up", "i'm back", "wake up please", "turn back on"):
+        assert island.is_wake(t), t
+    for t in ("turn off the lights", "quit studying", "stop the music", "what's up"):
+        assert not (island.is_sleep(t) or island.is_quit(t) or island.is_wake(t)), t

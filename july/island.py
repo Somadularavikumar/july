@@ -12,6 +12,7 @@ space go straight through to your desktop, and it never steals focus. Windows on
 import ctypes
 import io
 import math
+import os
 import queue
 import random
 import re
@@ -982,6 +983,23 @@ def is_local(text):
     return bool(t) and (any(re.search(p, t) for p in LOCAL) or is_scan(t))
 
 
+def is_quit(t):
+    """Close July for real (the process ends; start her again from the July icon)."""
+    return bool(re.fullmatch(r"(please )?(shut ?down|quit|exit|close|turn off|power off) (yourself )?"
+                             r"(completely|fully|for real|all the way)( now)?( please)?", t))
+
+
+def is_sleep(t):
+    """Sleeping mode: everything off except an offline ear for "July, wake up"."""
+    return bool(re.fullmatch(r"(please )?(shut ?down|quit|exit|close (yourself|the island)|turn (yourself )?off|"
+                             r"go to sleep|sleep|power (down|off))( now)?( please)?", t))
+
+
+def is_wake(t):
+    return bool(re.fullmatch(r"(please )?(wake up|wake|wakey wakey|get up|i'?m back|turn (back )?on|power on|"
+                             r"start( up)?|come back)( now)?( please)?", t))
+
+
 def topic(text, tools):
     t = text.lower() + " " + " ".join(tools)
     if re.search(r"weather|rain|snow|temperature|forecast", t):
@@ -1001,14 +1019,16 @@ class Companion:
     def __init__(self, url, brain):
         from . import clap
         self.url, self.B = url, brain
-        self.island = Island(on_main_click=lambda: self.on_wake(None), on_timer_done=self.timer_done)
+        self.island = Island(on_main_click=lambda: self.sleeping or self.on_wake(None), on_timer_done=self.timer_done)
         self.voice = Speaker()
         self.busy = False
         self.dash = False
+        self.sleeping = False   # "July, shut down": everything off except an ear for "July, wake up"
+        self.missed = []        # reminders that came in while she was asleep, shown when she wakes
         on_word = self.on_wake
         on_word.__func__.wants_audio = True
         claps = Config.CLAP_TO_OPEN
-        self.listener = clap.ClapListener(lambda: self.on_wake(None), claps=max(claps, 1),
+        self.listener = clap.ClapListener(lambda: self.sleeping or self.on_wake(None), claps=max(claps, 1),
                                           on_word=on_word if Config.VOICE_TO_OPEN else None)
         if claps <= 0:
             self.listener.clap = lambda t: None
@@ -1022,7 +1042,7 @@ class Companion:
 
     # ---------- "Jul…" -> pop up straight away, confirm when the sentence ends ----------
     def on_hint(self):
-        if self.busy or self.dash:
+        if self.busy or self.dash or self.sleeping:
             return
         self.peek_t = t = time.time()
         self.island.peek()
@@ -1063,6 +1083,8 @@ class Companion:
             if is_open != self.dash:
                 self.dash = is_open
                 self.island.set_dashboard(is_open)
+                if is_open and self.sleeping:         # opened from the July icon while asleep: wake up
+                    threading.Thread(target=self.wake_up, args=(True,), daemon=True).start()
                 if is_open and not self.busy:
                     self.listener.cancel_capture()
             # July's own listener keeps working while the dashboard is open and hands it what you said
@@ -1083,6 +1105,8 @@ class Companion:
             self.listener.mute = False
 
     def on_wake(self, after=None):
+        if self.sleeping:
+            return self.sleep_wake(after)
         if self.dash:
             return self.dash_wake(after)
         if self.busy:
@@ -1168,6 +1192,14 @@ class Companion:
                 self._tell_dash("yes" if not follow else "idle")      # just "July": she says "Yes?" and listens
                 return
             print(f"[dashboard] heard: {text}", flush=True)
+            if is_sleep(text.lower().strip(" .!?")):
+                self._tell_dash("idle")
+                threading.Thread(target=self.go_to_sleep, daemon=True).start()
+                return
+            if is_quit(text.lower().strip(" .!?")):
+                self._tell_dash("idle")
+                threading.Thread(target=self.shutdown, daemon=True).start()
+                return
             self._tell_dash("heard", text=text, follow=follow)
         except Exception as e:
             print("dashboard voice:", e, flush=True)
@@ -1407,12 +1439,109 @@ class Companion:
             media_key("prev")
             self.island.idle()
             return True
+        if is_quit(t):
+            self.shutdown()
+            return True
+        if is_sleep(t):
+            self.go_to_sleep()
+            return True
         if t in ("never mind", "nevermind", "cancel", "nothing", "no", "no thanks", "that's all", "thats all", "go away", "hide"):
             self.island.idle() if t not in ("go away", "hide") else self.island.hide()
             return True
         return False
 
+    # ---------- sleeping mode: "July, shut down" ... "July, wake up" ----------
+    def go_to_sleep(self):
+        """Island, dashboard, timers and music off. Only the offline ear stays on, listening for "July, wake up"
+        (nothing is sent online while she sleeps)."""
+        if self.study:
+            self.study = None
+        self.island.stop_timer()
+        if self.island.music:
+            media_key("play")                                   # pause what was playing
+            self.island.stop_music()
+        line = "Going to sleep. Say July, wake up, when you need me."
+        self.island.answer("SLEEP", "Going to sleep. Say “July, wake up” when you need me.", BLUE)
+        self._say(line)
+        self.sleeping = True
+        self.missed = []
+        try:
+            from .tools.pc_tools import _july_window
+            hwnd = _july_window()
+            if hwnd:
+                ctypes.windll.user32.PostMessageW(hwnd, 0x0010, 0, 0)   # WM_CLOSE the dashboard window
+        except Exception as e:
+            print("[sleep] couldn't close the dashboard:", e, flush=True)
+        time.sleep(.3)
+        self.island.hide()
+        print("[sleep] asleep: listening only for 'July, wake up'", flush=True)
+
+    def sleep_wake(self, after=None):
+        """Heard "July" while asleep: quietly check (offline) whether the rest was "wake up"."""
+        if self.busy:
+            return
+        self.busy = True
+        self.wake_t = time.time()
+        self.listener.heard_voice = None
+        if after is not None and self.listener.voiced(after) > .35:
+            threading.Thread(target=self._sleep_check, args=(after,), daemon=True).start()
+        else:
+            self.listener.start_capture(lambda a: self._sleep_check(a, self.listener.heard_text), wait=4)
+
+    def _sleep_check(self, audio, offline=None):
+        try:
+            if audio is None:
+                return
+            text = offline or self.listener.transcribe(trim(audio, self.listener._speech_thr())) or ""
+            text = re.sub(r"^(hey |ok |okay )?(july|julie)[,.!]?\s*", "", text.lower().strip()).strip(" .!?")
+            print(f"[sleep] heard: {text!r}", flush=True)
+            if not is_wake(text):
+                return
+            if not self._owner(False):
+                print("[sleep] wake-up ignored: not your voice", flush=True)
+                return
+            self.busy = False
+            self.wake_up()
+        except Exception as e:
+            print("[sleep] wake check failed:", e, flush=True)
+        finally:
+            if self.sleeping:
+                self.busy = False
+
+    def wake_up(self, quiet=False):
+        if not self.sleeping:
+            return
+        self.sleeping = False
+        self.busy = True
+        try:
+            missed, self.missed = self.missed, []
+            line = "I'm awake." + (f" You missed {len(missed)} reminder{'s' if len(missed) != 1 else ''}." if missed else
+                                    " What do you need?")
+            self.island.answer("JULY", line, AMBER, "happy")
+            for m in missed[-5:]:
+                self.island.add_drip(m.replace("\n", " ")[:120], AMBER)
+            if not quiet and not self.dash:
+                self._say(line)
+            time.sleep(.6)
+            self.island.idle()
+        finally:
+            self.busy = False
+        print("[sleep] awake", flush=True)
+
+    def shutdown(self):
+        """Close July completely (Island, voice and dashboard server). Start her again from the July icon."""
+        line = "Shutting down. Bye!"
+        self.island.answer("SHUT DOWN", line, AMBER)
+        try:
+            self._say(line)
+        finally:
+            time.sleep(.4)
+            print("[island] shut down by voice command", flush=True)
+            os._exit(0)          # the Island, listener and web server all live in this one process
+
     def timer_done(self):
+        if self.sleeping:
+            return
         if self.study:
             return self._study_next()
         self.island.add_drip("⏰  Your timer is done!", GREEN)
@@ -1421,6 +1550,9 @@ class Companion:
 
     def notify(self, text):
         """Reminders and other notifications from the scheduler."""
+        if self.sleeping:                                       # kept quiet; shown when she wakes up
+            self.missed.append(text)
+            return
         if text.startswith("☀️ Morning briefing"):
             # made at BRIEFING_TIME: don't read it out loud (you might still be asleep), just leave a note
             self.island.add_drip("☀️  Your morning briefing is ready. Say “Good morning, July”.", GOLD)
