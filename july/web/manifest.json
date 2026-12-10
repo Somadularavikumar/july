@@ -5,5 +5,5 @@
   "display": "standalone",
   "background_color": "#02070f",
   "theme_color": "#02070f",
-  "icons": [{"src": "/static/july.png", "sizes": "256x256", "type": "image/png"}]
+  "icons": [{"src": "/static/july.png?v=blob", "sizes": "256x256", "type": "image/png"}]
 }
