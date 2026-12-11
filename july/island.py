@@ -1011,6 +1011,17 @@ def is_scan(text):
     return bool(re.search(SCAN, re.sub(r"\s+", " ", re.sub(r"[^a-z0-9 ]", " ", (text or "").lower())).strip()))
 
 
+# "scan my food", "how many calories is this"... -> the dashboard's food scanner (it shares July's camera;
+# the Windows Camera app can't get the camera while the dashboard has it)
+FOOD = (r"\b(scan|check|look at|count)\b.*\b(food|meal|plate|snack|breakfast|lunch|dinner|drink|coffee|tea|juice|"
+        r"soda|fruit|calories)\b|\bhow many calories\b.*\b(this|these|that|it)\b")
+
+
+def is_food_scan(text):
+    t = re.sub(r"\s+", " ", re.sub(r"[^a-z0-9 ]", " ", (text or "").lower())).strip()
+    return len(t.split()) <= 12 and bool(re.search(FOOD, t))
+
+
 LOCAL = [r"\b(open|show|launch|bring up|start)\b.*\bdashboard\b",
          r"timer for (\d+|[a-z-]+)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)",
          r"^(pause|stop|resume|unpause)( the)?( music| song| it)?$|^(play|resume) (the )?music$|\b(pause|stop) (the )?(music|song)\b",
@@ -1021,7 +1032,7 @@ LOCAL = [r"\b(open|show|launch|bring up|start)\b.*\bdashboard\b",
 def is_local(text):
     """True for the simple commands the Island handles itself without asking Gemini."""
     t = re.sub(r"^(hey |ok |okay )?(july|julie)[,.!]?\s*", "", (text or "").lower().strip(" .!?"))
-    return bool(t) and (any(re.search(p, t) for p in LOCAL) or is_scan(t))
+    return bool(t) and (any(re.search(p, t) for p in LOCAL) or is_scan(t) or is_food_scan(t))
 
 
 def is_quit(t):
@@ -1450,6 +1461,15 @@ class Companion:
             from .interfaces import web
             if show_july(self.url + ("&" if "?" in self.url else "?") + "noboot=1&scan=1") == "focused":
                 web.request_action("scan")      # dashboard already open: it picks this up and starts the scanner
+            time.sleep(1.5)
+            self.island.hide()
+            return True
+        if is_food_scan(t):
+            self.island.answer("FOOD", "Opening the food scanner. Hold your food up to the camera.", AMBER)
+            from .clap import show_july
+            from .interfaces import web
+            if show_july(self.url + ("&" if "?" in self.url else "?") + "noboot=1&food=1") == "focused":
+                web.request_action("food")      # dashboard already open: it starts the food scan
             time.sleep(1.5)
             self.island.hide()
             return True

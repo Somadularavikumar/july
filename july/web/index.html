@@ -486,7 +486,7 @@ function staleKey(){
   const last = +sessionStorage.getItem("july.rekey") || 0;
   if (Date.now() - last < 30000) return;
   sessionStorage.setItem("july.rekey", Date.now());
-  const u = new URL(location.href); u.searchParams.set("noboot", "1"); u.searchParams.delete("scan");
+  const u = new URL(location.href); u.searchParams.set("noboot", "1"); u.searchParams.delete("scan"); u.searchParams.delete("food");
   setTimeout(() => location.replace(u.toString()), 300);
 }
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -1181,37 +1181,65 @@ function setHandMode(m, announce){
 
 /* ---------- 🍽 food scan: one camera photo -> Gemini estimates calories -> logged ---------- */
 async function grabFrame(){
-  // try a sharper, separate stream first (the motion sensor runs at 320x240); fall back to the motion camera
-  let stream = null, v = null;
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({video: {width: {ideal: 1280}, height: {ideal: 720}}, audio: false});
-    v = document.createElement("video"); v.muted = true; v.playsInline = true; v.srcObject = stream; await v.play();
-    for (let i = 0; i < 30 && v.readyState < 2; i++) await sleep(100);
-    await sleep(400);   // let exposure settle
-  } catch (e){ if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; v = await ensureCamera(); }
-  if (!v || !v.videoWidth) { if (stream) stream.getTracks().forEach(t => t.stop()); return null; }
-  const c = document.createElement("canvas"), k = Math.min(1, 1280 / v.videoWidth);
-  c.width = v.videoWidth * k; c.height = v.videoHeight * k;
-  c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
-  if (stream) stream.getTracks().forEach(t => t.stop());
-  return c.toDataURL("image/jpeg", 0.85);
+  // one sharp photo from July's own camera (the stream the motion sensor / X-Ray already use)
+  const v = await ensureCamera();
+  if (!v) return null;
+  const tr = motion.stream && motion.stream.getVideoTracks()[0];
+  try { await tr.applyConstraints({width: {ideal: 1280}, height: {ideal: 720}}); } catch (e){}   // full sharpness just for the photo
+  for (let i = 0; i < 20 && (v.readyState < 2 || !v.videoWidth); i++) await sleep(100);
+  await sleep(600);   // a few frames at the new size so focus/exposure catch up
+  let out = null;
+  if (v.videoWidth){
+    const c = document.createElement("canvas"), k = Math.min(1, 1280 / v.videoWidth);
+    c.width = v.videoWidth * k; c.height = v.videoHeight * k;
+    c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+    out = c.toDataURL("image/jpeg", 0.9);
+  }
+  await cameraQuality(true);   // back to the 640x480 the live view / hand tracking use
+  return out;
 }
+// opened by "July, scan my food" on the Island: start the food scan once the page is up
+if (/[?&]food=1/.test(location.search)) setTimeout(() => scanFood(), /[?&]noboot/.test(location.search) ? 900 : 4200);
 async function scanFood(){
-  if (busy) return;
+  // runs inside the dashboard on July's own camera: live preview -> countdown -> photo -> Gemini -> logged
+  if (busy || document.getElementById("foodCam")) return;
   busy = true; setState("thinking");
+  const box = document.createElement("div"); box.id = "foodCam";
+  box.style.cssText = "position:fixed;inset:0;z-index:9000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:rgba(2,6,14,.88);font-family:var(--hud);color:#ffad40";
+  box.innerHTML = `<div style="letter-spacing:.25em;font-size:15px">🍽 FOOD SCAN</div>
+    <div style="position:relative;width:min(72vw,760px);aspect-ratio:4/3;border:2px solid #ffad40;border-radius:18px;overflow:hidden;box-shadow:0 0 40px rgba(255,173,64,.35)">
+      <video muted playsinline style="width:100%;height:100%;object-fit:cover;transform:scaleX(-1)"></video>
+      <img style="display:none;position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)">
+      <div class="n" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:120px;text-shadow:0 0 30px #000"></div>
+    </div>
+    <div class="st" style="font-family:var(--body);font-size:20px;color:#fde68a;max-width:min(72vw,760px);text-align:center">STARTING CAMERA…</div>
+    <button style="font-family:var(--hud);background:none;border:1px solid #ffad40;color:#ffad40;padding:6px 18px;border-radius:8px;cursor:pointer">CLOSE</button>`;
+  document.body.appendChild(box);
+  const vid = box.querySelector("video"), img = box.querySelector("img"), num = box.querySelector(".n"), st = box.querySelector(".st");
+  let closed = false;
+  const close = () => { if (closed) return; closed = true; box.remove(); cameraQuality(FEAT.gestures && HANDMODE === "pointer"); };
+  box.querySelector("button").onclick = close;
   try {
-    const ask = "Hold your food up to the camera."; addMsg("j", esc(ask)); if (voiceOn) await speak(ask);
-    setState("thinking");
-    for (const n of ["3", "2", "1"]){ hint("🍽 " + n); await sleep(900); }
-    const img = await grabFrame();
-    if (!img){ addMsg("sys", "FOOD SCAN NEEDS THE CAMERA — ALLOW IT IN THE BROWSER"); return; }
-    hint("📸 SCANNING");
-    const r = await api("/api/food_scan", {image: img});
-    addMsg("j", md(r.reply), r.tools);
+    const v = await ensureCamera();
+    if (!v){ st.textContent = "FOOD SCAN NEEDS THE CAMERA — ALLOW IT IN THE BROWSER"; return; }
+    await cameraQuality(true);
+    vid.srcObject = motion.stream; vid.play().catch(() => {});
+    const ask = "Hold your food up to the camera."; st.textContent = ask.toUpperCase(); addMsg("j", esc(ask));
+    if (voiceOn) speak(ask);
+    for (const n of ["5", "4", "3", "2", "1"]){ if (closed) return; num.textContent = n; await sleep(900); }
+    num.textContent = "";
+    const shot = await grabFrame();
+    if (closed) return;
+    if (!shot){ st.textContent = "COULDN'T TAKE A PHOTO — CHECK THE CAMERA"; return; }
+    img.src = shot; img.style.display = "block"; vid.style.display = "none";
+    st.textContent = "📸 LOOKING AT YOUR FOOD…"; hint("📸 SCANNING");
+    const r = await api("/api/food_scan", {image: shot});
+    st.innerHTML = md(r.reply); addMsg("j", md(r.reply), r.tools);
     if (voiceOn) await speak(r.reply);
     refresh();
-  } catch (e){ dbg("food scan failed: " + e.message); addMsg("sys", "FOOD SCAN FAILED — IS JULY RUNNING?"); }
-  finally { busy = false; setState("idle"); }
+    await sleep(/couldn't/i.test(r.reply) ? 2500 : 4000);
+  } catch (e){ dbg("food scan failed: " + e.message); st.textContent = "FOOD SCAN FAILED — IS JULY RUNNING?"; await sleep(2500); }
+  finally { busy = false; setState("idle"); close(); }
 }
 
 /* ---------- 🧑 face recognition + privacy lock (face-api, runs in the browser) ---------- */
@@ -1553,7 +1581,7 @@ function localCommand(text, how = ""){
   const t = text.toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim(), words = t.split(" ").length;
   const say = line => { addMsg("j", esc(line)); if (voiceOn) speak(line); };
   if (featureCommand(t)) return true;
-  if (words <= 12 && /\b(scan|check|look at|count)\b.*\b(food|meal|plate|snack|breakfast|lunch|dinner)\b|\bhow many calories (is|are|in) (this|these|that)\b/.test(t)){
+  if (words <= 12 && /\b(scan|check|look at|count)\b.*\b(food|meal|plate|snack|breakfast|lunch|dinner|drink|coffee|tea|juice|soda|fruit|calories)\b|\bhow many calories\b.*\b(this|these|that|it)\b/.test(t)){
     scanFood(); return true;
   }
   if (words <= 10 && /\b(learn|remember|save|record|train( on)?|set ?up|recogni[sz]e)\b.*\b(my )?voice\b|\bvoice (lock|id) (on|setup|set up)\b/.test(t)){ learnVoice(); return true; }
@@ -1936,6 +1964,7 @@ refresh(); setInterval(refresh, 5000);
 setInterval(async () => {
   let a; try { a = await api("/api/actions"); } catch (e) { return; }
   for (const x of a){
+    if (x === "food"){ scanFood(); continue; }
     if (x === "scan"){ if (window.XRAY){ if (XRAY.isOpen()) XRAY.command("scan again"); else XRAY.start(); } continue; }
     if (!x || !x.t || enrolling) continue;
     if (x.t === "listening"){ speechSynthesis.cancel(); setState("listening"); $("#interim").textContent = x.follow ? "LISTENING…" : "YES? I'M LISTENING…"; if (!x.follow) galaxy.shoot(); }

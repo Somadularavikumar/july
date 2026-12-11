@@ -507,3 +507,12 @@ def test_island_sleepy_blob_state():
     assert (isl.main.tw, isl.main.th) == (78, 26)
     isl._set_state("idle")                      # waking up opens her eyes again
     assert isl.main.mood != "sleep"
+
+
+def test_food_scan_goes_to_the_dashboard():
+    from july.island import is_food_scan, is_local, is_scan
+    for t in ["scan my food", "July, scan my food", "check my lunch", "how many calories is this", "count my meal", "scan the drink in my hand", "how many calories are in this coffee"]:
+        assert is_food_scan(t) and is_local(t), t
+    for t in ["scan this", "what should I eat for dinner tonight and also what time is it in tokyo please ok"]:
+        assert not is_food_scan(t), t
+    assert is_scan("scan this")
